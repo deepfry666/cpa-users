@@ -1,5 +1,7 @@
 # cpa-users：CLIProxyAPI 用户分发插件
 
+**简体中文** · [English](README.en.md) · [Español](README.es.md)
+
 给 CLIProxyAPI（CPA）加一层很薄的“用户”概念：每个人一个或多个 Key，在 CPA 管理中心里直接管理他们**能看到 / 能调用的模型**、**金额与额度**、**并发**和**用量**。适合把自己的 CPA 分给朋友用。
 
 - 管理页面直接嵌在 **Oh My CPA（OMC）** 和 CPA 管理中心（CPAMC）的插件页里，跟随面板的主题和登录状态。
@@ -78,7 +80,7 @@ docker run --rm -v "$PWD":/src -w /src golang:1.24 make build
          db_path: "plugins/cpa-users.db" # 建议改成绝对路径
    ```
 
-3. 重启 CPA，打开管理中心，左侧栏会出现「用户分发」。
+3. 重启 CPA，打开管理中心，左侧栏会出现「用户 · Users」。
 
 ## 使用流程
 

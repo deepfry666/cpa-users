@@ -113,7 +113,7 @@ label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 13
 .login-card { max-width: 480px; margin: 44px auto 0; }
 .login-form { display: grid; gap: 10px; }
 .login-row { display: flex; gap: 8px; }
-.login-row .input { flex: 1; }
+.login-row .input { flex: 1; min-width: 0; }
 
 .notice {
   padding: 10px 12px; border-radius: 8px;
@@ -166,6 +166,7 @@ label.check { display: inline-flex; gap: 6px; align-items: center; font-size: 13
   gap: 10px;
   margin-top: 10px;
 }
+@media (max-width: 520px) { .live-strip { grid-template-columns: 1fr; } }
 .live-pill {
   background: var(--bg-secondary);
   border: 1px solid var(--border-color);
@@ -263,13 +264,12 @@ pre.code-block {
 <div class="tip" id="tip"></div>
 <div class="toast" id="toast"></div>
 
+<script src="i18n.js"></script>
 <script>
 (() => {
 "use strict";
 
 const STORE = "cpa-users:me-key";
-const fmtCompact = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 });
-const fmtInt = new Intl.NumberFormat("zh-CN");
 const $ = (sel, root = document) => root.querySelector(sel);
 
 // ---------- safe DOM helpers (no innerHTML with data) ----------
@@ -371,11 +371,9 @@ const num = (n) => fmtCompact.format(Number(n) || 0);
 
 function fmtMoney(v, sym = currencySymbol()) {
   const n = Number(v) || 0;
-  if (n === 0) return `${sym}0.00`;
-  const sign = n < 0 ? "-" : "";
-  const abs = Math.abs(n);
-  if (abs >= 1) return `${sign}${sym}${abs.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  return `${sign}${sym}${abs.toFixed(4)}`;
+  const digits = n !== 0 && Math.abs(n) < 1 ? 4 : 2;
+  const value = Math.abs(n).toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return `${n < 0 ? "-" : ""}${sym}${value}`;
 }
 
 function fmtPriceCell(v, sym = currencySymbol()) {
@@ -387,9 +385,9 @@ function fmtPriceCell(v, sym = currencySymbol()) {
 function fmtAxisCost(v, sym = currencySymbol()) {
   if (!v) return `${sym}0`;
   if (v >= 1000) return `${sym}${fmtCompact.format(v)}`;
-  if (v >= 1) return `${sym}${Number.isInteger(v) ? v : v.toFixed(v < 10 ? 2 : 1)}`;
+  if (v >= 1) return `${sym}${v.toLocaleString(locale, { maximumFractionDigits: v < 10 ? 2 : 1 })}`;
   // Ticks are round steps, so three significant digits keep neighbours distinct.
-  return `${sym}${parseFloat(v.toPrecision(3))}`;
+  return `${sym}${v.toLocaleString(locale, { maximumSignificantDigits: 3 })}`;
 }
 
 function budgetClass(pct) {
@@ -435,9 +433,9 @@ function toast(msg) {
 async function copyText(text, msg) {
   try {
     await navigator.clipboard.writeText(text);
-    toast(msg || "已复制");
+    toast(msg || txt("已复制"));
   } catch {
-    prompt("复制下面的内容", text);
+    prompt(txt("复制下面的内容"), text);
   }
 }
 
@@ -451,8 +449,8 @@ async function fetchMe(key, remember) {
   const app = $("#app");
   if (!currentData) {
     app.replaceChildren(
-      h("div", { class: "topbar" }, h("h1", null, "我的用量")),
-      h("div", { class: "card muted" }, "查询中…")
+      h("div", { class: "topbar" }, h("h1", null, txt("我的用量"))),
+      h("div", { class: "card muted" }, txt("查询中…"))
     );
   }
   let res, data = {};
@@ -464,7 +462,7 @@ async function fetchMe(key, remember) {
     data = await res.json();
   } catch {
     if (ticket !== fetchTicket) return;
-    renderLogin("网络错误，请稍后再试。", remember);
+    renderLogin(txt("网络错误，请稍后再试。"), remember);
     return;
   }
   if (ticket !== fetchTicket) return;
@@ -472,7 +470,7 @@ async function fetchMe(key, remember) {
     if (res.status === 401) clearStoredKey();
     currentData = null;
     currentKey = "";
-    renderLogin(data.error || "API Key 无效或查询失败", remember);
+    renderLogin(errorText(data.error) || txt("API Key 无效或查询失败"), remember);
     return;
   }
   currentKey = key;
@@ -488,7 +486,7 @@ function renderLogin(errorMsg = "", remember = currentRemember) {
   const keyIn = h("input", {
     class: "input",
     type: "password",
-    placeholder: "粘贴你的 API Key（sk-cu-…）",
+    placeholder: txt("粘贴你的 API Key（sk-cu-…）"),
     autocomplete: "off",
     required: true
   });
@@ -505,19 +503,25 @@ function renderLogin(errorMsg = "", remember = currentRemember) {
   },
     h("div", { class: "login-row" },
       keyIn,
-      h("button", { class: "btn primary", type: "submit" }, "查询")
+      h("button", { class: "btn primary", type: "submit" }, txt("查询"))
     ),
     h("div", { class: "row", style: { justifyContent: "space-between" } },
-      h("label", { class: "check" }, remIn, "记住此设备"),
-      h("span", { class: "faint", style: { fontSize: "12px" } }, "默认仅在当前标签页有效")
+      h("label", { class: "check" }, remIn, txt("记住此设备")),
+      h("span", { class: "faint", style: { fontSize: "12px" } }, txt("默认仅在当前标签页有效"))
     )
   );
 
   app.replaceChildren(
     h("section", { class: "card login-card" },
-      h("div", { class: "card-head" }, h("h2", { style: { fontSize: "18px" } }, "我的用量")),
+      h("div", { class: "card-head" },
+        h("h2", { style: { fontSize: "18px" } }, txt("我的用量")),
+        h("span", { class: "spacer" }), languagePicker(() => {
+          renderLogin("", remIn.checked);
+          $('#app input[type="password"]').value = keyIn.value;
+        })
+      ),
       h("p", { class: "muted", style: { marginTop: "0", fontSize: "13.5px" } },
-        "输入管理员发给你的 API Key，查看消费金额、剩余额度、实时并发与可用模型单价。"
+        txt("输入管理员发给你的 API Key，查看消费金额、剩余额度、实时并发与可用模型单价。")
       ),
       errorMsg ? h("div", { class: "notice" }, errorMsg) : null,
       form
@@ -535,7 +539,7 @@ function budgetCard(label, spent, limit, metaText) {
   return h("div", { class: "budget-box" },
     h("div", { class: "budget-label" },
       h("span", null, label),
-      lim > 0 ? h("span", { class: "budget-rem" }, `余 ${fmtMoney(rem)}`) : h("span", { class: "budget-rem" }, "不限")
+      lim > 0 ? h("span", { class: "budget-rem" }, txt("余 {0}", fmtMoney(rem))) : h("span", { class: "budget-rem" }, txt("不限"))
     ),
     h("div", { class: "budget-val" },
       fmtMoney(s),
@@ -555,23 +559,24 @@ function renderDashboard(d) {
   const day = q.day || {};
   const month = q.month || {};
   const keyInfo = d.key || {};
-  const blocked = u.blocked || (keyInfo.disabled ? "该 Key 已停用" : "");
+  const blocked = errorText(u.blocked) || (keyInfo.disabled ? txt("该 Key 已停用") : "");
   const sym = currencySymbol(d);
 
   // Top bar (never echo full key; show hint only)
   const keyDisplay = keyInfo.name ? `${keyInfo.name} (${keyInfo.hint || ""})` : (keyInfo.hint || "");
   const topbar = h("header", { class: "topbar" },
-    h("h1", null, "我的用量"),
+    h("h1", null, txt("我的用量")),
     h("span", { class: "who-tag" },
       u.name || "",
       keyDisplay ? h("span", { class: "hint-key" }, keyDisplay) : null
     ),
     h("span", { class: "spacer" }),
+    languagePicker(() => renderDashboard(d)),
     h("button", {
       class: "btn small",
       type: "button",
       onClick: () => { if (currentKey) fetchMe(currentKey, currentRemember); }
-    }, "刷新"),
+    }, txt("刷新")),
     h("button", {
       class: "btn small",
       type: "button",
@@ -583,60 +588,60 @@ function renderDashboard(d) {
         currentRemember = false;
         renderLogin("", false);
       }
-    }, "退出")
+    }, txt("退出"))
   );
 
   // Expiry & status
   const isExpired = Boolean(u.expires_at && u.expires_at * 1000 <= Date.now());
   const statusEl = blocked
-    ? h("span", { class: "status bad" }, "不可用")
+    ? h("span", { class: "status bad" }, txt("不可用"))
     : isExpired
-      ? h("span", { class: "status bad" }, "已过期")
+      ? h("span", { class: "status bad" }, txt("已过期"))
       : u.disabled
-        ? h("span", { class: "status off" }, "已停用")
-        : h("span", { class: "status" }, "正常");
+        ? h("span", { class: "status off" }, txt("已停用"))
+        : h("span", { class: "status" }, txt("正常"));
 
   const expiryText = u.expires_at
-    ? `有效期至 ${new Date(u.expires_at * 1000 - 1).toLocaleDateString("zh-CN")}`
-    : "永久有效";
+    ? txt("有效期至 {0}", new Date(u.expires_at * 1000 - 1).toLocaleDateString(locale))
+    : txt("永久有效");
 
   const dayMeta = [
-    `${num(day.tokens)} Token · ${fmtInt.format(day.requests || 0)} 次`,
-    q.day_reset ? `重置 ${new Date(q.day_reset * 1000).toLocaleTimeString("zh-CN", { hour12: false, hour: "2-digit", minute: "2-digit" })}` : ""
+    txt("{0} Token · {1} 次", num(day.tokens), fmtInt.format(day.requests || 0)),
+    q.day_reset ? txt("重置 {0}", new Date(q.day_reset * 1000).toLocaleTimeString(locale, { hour12: false, hour: "2-digit", minute: "2-digit" })) : ""
   ].filter(Boolean).join(" · ");
 
   const monthMeta = [
-    `${num(month.tokens)} Token · ${fmtInt.format(month.requests || 0)} 次`,
-    q.month_reset ? `重置 ${new Date(q.month_reset * 1000).toLocaleDateString("zh-CN")}` : ""
+    txt("{0} Token · {1} 次", num(month.tokens), fmtInt.format(month.requests || 0)),
+    q.month_reset ? txt("重置 {0}", new Date(q.month_reset * 1000).toLocaleDateString(locale)) : ""
   ].filter(Boolean).join(" · ");
 
   // Optional secondary token/request limits if configured
   const extraParts = [];
-  if (u.daily_tokens > 0) extraParts.push(`日 Token：${num(day.tokens)} / ${num(u.daily_tokens)}`);
-  if (u.monthly_tokens > 0) extraParts.push(`月 Token：${num(month.tokens)} / ${num(u.monthly_tokens)}`);
-  if (u.daily_requests > 0) extraParts.push(`日请求：${fmtInt.format(day.requests || 0)} / ${fmtInt.format(u.daily_requests)}`);
-  if (u.monthly_requests > 0) extraParts.push(`月请求：${fmtInt.format(month.requests || 0)} / ${fmtInt.format(u.monthly_requests)}`);
+  if (u.daily_tokens > 0) extraParts.push(txt("日 Token：{0} / {1}", num(day.tokens), num(u.daily_tokens)));
+  if (u.monthly_tokens > 0) extraParts.push(txt("月 Token：{0} / {1}", num(month.tokens), num(u.monthly_tokens)));
+  if (u.daily_requests > 0) extraParts.push(txt("日请求：{0} / {1}", fmtInt.format(day.requests || 0), fmtInt.format(u.daily_requests)));
+  if (u.monthly_requests > 0) extraParts.push(txt("月请求：{0} / {1}", fmtInt.format(month.requests || 0), fmtInt.format(u.monthly_requests)));
 
   const running = q.running || 0;
   const rpm = q.rpm || 0;
 
   const heroCard = h("section", { class: "card" },
     h("div", { class: "card-head" },
-      h("h2", null, "消费与额度"),
+      h("h2", null, txt("消费与额度")),
       statusEl,
       h("span", { class: "spacer" }),
       h("span", { class: "faint", style: { fontSize: "12.5px" } }, expiryText)
     ),
     h("div", { class: "budget-grid" },
-      budgetCard("今日消费", day.cost || 0, u.daily_cost_limit || 0, dayMeta),
-      budgetCard("本月消费", month.cost || 0, u.monthly_cost_limit || 0, monthMeta),
-      budgetCard("累计消费", q.total_cost || 0, u.total_cost_limit || 0, "历史累计等价费用")
+      budgetCard(txt("今日消费"), day.cost || 0, u.daily_cost_limit || 0, dayMeta),
+      budgetCard(txt("本月消费"), month.cost || 0, u.monthly_cost_limit || 0, monthMeta),
+      budgetCard(txt("累计消费"), q.total_cost || 0, u.total_cost_limit || 0, txt("历史累计等价费用"))
     ),
     h("div", { class: "live-strip" },
       h("div", { class: "live-pill" },
         h("span", { class: "k" },
           h("span", { class: "live-dot" + (running > 0 ? " active" : "") }),
-          "当前并发"
+          txt("当前并发")
         ),
         h("span", { class: "v" },
           String(running),
@@ -658,7 +663,7 @@ function renderDashboard(d) {
 
   // 14-day spend chart card
   const metricSeg = h("span", { class: "seg" },
-    [["cost", "金额"], ["tokens", "Token"]].map(([k, label]) =>
+    [["cost", txt("金额")], ["tokens", txt("Token")]].map(([k, label]) =>
       h("button", {
         type: "button",
         "aria-pressed": String(chartMetric === k),
@@ -668,7 +673,7 @@ function renderDashboard(d) {
   );
   const chartCard = h("section", { class: "card" },
     h("div", { class: "card-head" },
-      h("h2", null, chartMetric === "cost" ? "最近 14 天消费" : "最近 14 天 Token"),
+      h("h2", null, chartMetric === "cost" ? txt("最近 14 天消费") : txt("最近 14 天 Token")),
       h("span", { class: "spacer" }),
       metricSeg
     ),
@@ -678,51 +683,51 @@ function renderDashboard(d) {
   // Available models + prices card
   const modelsCard = h("section", { class: "card" },
     h("div", { class: "card-head" },
-      h("h2", null, "可用模型与价格"),
-      h("span", { class: "faint", style: { fontSize: "12.5px" } }, `单位：${sym} / 1M Token`)
+      h("h2", null, txt("可用模型与价格")),
+      h("span", { class: "faint", style: { fontSize: "12.5px" } }, txt("单位：{0} / 1M Token", sym))
     ),
     buildModelsSection(d, sym)
   );
 
   // Recent requests card (strictly NO error bodies!)
   const logsCard = h("section", { class: "card" },
-    h("div", { class: "card-head" }, h("h2", null, "最近请求")),
+    h("div", { class: "card-head" }, h("h2", null, txt("最近请求"))),
     buildLogsTable(d.logs || [], sym)
   );
 
   // Setup / connection guide card (never echoes full key)
   const base = location.origin;
   const openaiBase = `${base}/v1`;
-  const claudeEnv = `export ANTHROPIC_BASE_URL="${base}"\nexport ANTHROPIC_AUTH_TOKEN="<你的 API Key>"`;
+  const claudeEnv = `export ANTHROPIC_BASE_URL="${base}"\nexport ANTHROPIC_AUTH_TOKEN="<${txt("你的 API Key")}>"`;
 
   const setupCard = h("section", { class: "card" },
-    h("div", { class: "card-head" }, h("h2", null, "接入方式")),
+    h("div", { class: "card-head" }, h("h2", null, txt("接入方式"))),
     h("div", { class: "setup-grid" },
       h("div", { class: "setup-item" },
         h("div", { class: "setup-head" },
-          h("span", { class: "setup-title" }, "OpenAI 兼容客户端"),
+          h("span", { class: "setup-title" }, txt("OpenAI 兼容客户端")),
           h("button", {
             class: "btn small",
             type: "button",
-            onClick: () => copyText(openaiBase, "Base URL 已复制")
-          }, "复制 Base URL")
+            onClick: () => copyText(openaiBase, txt("Base URL 已复制"))
+          }, txt("复制 Base URL"))
         ),
-        h("pre", { class: "code-block" }, `Base URL: ${openaiBase}\nAPI Key:  <你的 API Key>`)
+        h("pre", { class: "code-block" }, `${txt("Base URL")}: ${openaiBase}\n${txt("API Key")}:  <${txt("你的 API Key")}>`)
       ),
       h("div", { class: "setup-item" },
         h("div", { class: "setup-head" },
-          h("span", { class: "setup-title" }, "Claude Code 环境变量"),
+          h("span", { class: "setup-title" }, txt("Claude Code 环境变量")),
           h("button", {
             class: "btn small",
             type: "button",
-            onClick: () => copyText(claudeEnv, "环境变量模板已复制")
-          }, "复制配置")
+            onClick: () => copyText(claudeEnv, txt("环境变量模板已复制"))
+          }, txt("复制配置"))
         ),
         h("pre", { class: "code-block" }, claudeEnv)
       )
     ),
     h("p", { class: "faint", style: { fontSize: "12.5px", margin: "10px 0 0" } },
-      "超出额度或速率限制会返回 429，调用无权限的模型会返回 403。"
+      txt("超出额度或速率限制会返回 429，调用无权限的模型会返回 403。")
     )
   );
 
@@ -761,11 +766,11 @@ function buildModelsSection(d, sym) {
       h("table", null,
         h("thead", null,
           h("tr", null,
-            h("th", null, "模型"),
-            h("th", { class: "num" }, "输入"),
-            h("th", { class: "num" }, "缓存"),
-            h("th", { class: "num" }, "输出"),
-            h("th", { class: "num" }, "按次")
+            h("th", null, txt("模型")),
+            h("th", { class: "num" }, txt("输入")),
+            h("th", { class: "num" }, txt("缓存")),
+            h("th", { class: "num" }, txt("输出")),
+            h("th", { class: "num" }, txt("按次"))
           )
         ),
         h("tbody", null, rows)
@@ -785,23 +790,23 @@ function buildModelsSection(d, sym) {
       h("table", null,
         h("thead", null,
           h("tr", null,
-            h("th", null, "模型规则"),
-            h("th", { class: "num" }, "输入"),
-            h("th", { class: "num" }, "缓存"),
-            h("th", { class: "num" }, "输出"),
-            h("th", { class: "num" }, "按次")
+            h("th", null, txt("模型规则")),
+            h("th", { class: "num" }, txt("输入")),
+            h("th", { class: "num" }, txt("缓存")),
+            h("th", { class: "num" }, txt("输出")),
+            h("th", { class: "num" }, txt("按次"))
           )
         ),
         h("tbody", null, rows)
       )
     ));
   } else {
-    nodes.push(h("div", { class: "empty" }, "暂无已知可用模型。"));
+    nodes.push(h("div", { class: "empty" }, txt("暂无已知可用模型。")));
   }
 
   if (patterns.some((p) => p.includes("*"))) {
     nodes.push(h("div", { class: "faint", style: { fontSize: "12.5px", marginTop: "10px" } },
-      "允许规则：",
+      txt("允许规则："),
       patterns.map((p) => h("span", { class: "chip" }, p))
     ));
   }
@@ -810,16 +815,16 @@ function buildModelsSection(d, sym) {
 }
 
 function buildLogsTable(logs, sym) {
-  if (!logs.length) return h("div", { class: "empty" }, "还没有请求记录。");
+  if (!logs.length) return h("div", { class: "empty" }, txt("还没有请求记录。"));
   return h("div", { class: "table-scroll" },
     h("table", null,
       h("thead", null,
         h("tr", null,
-          h("th", null, "时间"),
-          h("th", null, "模型"),
-          h("th", { class: "num" }, "Token"),
-          h("th", { class: "num" }, "金额"),
-          h("th", null, "状态")
+          h("th", null, txt("时间")),
+          h("th", null, txt("模型")),
+          h("th", { class: "num" }, txt("Token")),
+          h("th", { class: "num" }, txt("金额")),
+          h("th", null, txt("状态"))
         )
       ),
       h("tbody", null,
@@ -827,17 +832,17 @@ function buildLogsTable(logs, sym) {
           const totalTok = (l.input_tokens || 0) + (l.output_tokens || 0);
           return h("tr", null,
             h("td", { class: "nowrap", style: { fontSize: "12.5px" } },
-              new Date(l.ts * 1000).toLocaleString("zh-CN", { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
+              new Date(l.ts * 1000).toLocaleString(locale, { hour12: false, month: "2-digit", day: "2-digit", hour: "2-digit", minute: "2-digit" })
             ),
             h("td", { class: "mono" }, l.model || "—"),
             h("td", {
               class: "num nowrap",
-              title: `输入 ${fmtInt.format(l.input_tokens || 0)} · 输出 ${fmtInt.format(l.output_tokens || 0)}`
+              title: txt("输入 {0} · 输出 {1}", fmtInt.format(l.input_tokens || 0), fmtInt.format(l.output_tokens || 0))
             }, num(totalTok)),
             h("td", { class: "num nowrap", style: { fontWeight: "500" } }, fmtMoney(l.cost || 0, sym)),
             h("td", { class: "nowrap" },
               l.failed
-                ? h("span", { class: "status bad" }, String(l.status || "失败"))
+                ? h("span", { class: "status bad" }, String(l.status || txt("请求失败")))
                 : h("span", { class: "status" }, String(l.status || 200))
             )
           );
@@ -860,7 +865,7 @@ function drawChart(usage, sym) {
   const max = Math.max(...vals, 0);
   if (!max) {
     host.replaceChildren(h("div", { class: "empty" },
-      chartMetric === "cost" ? "最近 14 天暂无消费记录。" : "最近 14 天暂无 Token 用量。"
+      chartMetric === "cost" ? txt("最近 14 天暂无消费记录。") : txt("最近 14 天暂无 Token 用量。")
     ));
     return;
   }
@@ -877,7 +882,7 @@ function drawChart(usage, sym) {
   const n = vals.length, slot = plotW / n, bw = Math.max(4, Math.min(26, slot * 0.58));
   const y = (v) => padT + plotH - (v / top) * plotH;
 
-  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": chartMetric === "cost" ? "最近 14 天消费" : "最近 14 天 Token" });
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": chartMetric === "cost" ? txt("最近 14 天消费") : txt("最近 14 天 Token") });
 
   for (let t = 0; t <= tickCount; t++) {
     const v = t * step;
@@ -922,7 +927,7 @@ function drawChart(usage, sym) {
     tip.replaceChildren(
       h("div", { class: "muted", style: { marginBottom: "2px" } }, days[i] || ""),
       h("div", null, h("strong", null, fmtMoney(day.cost || 0, sym))),
-      h("div", { class: "faint" }, `${fmtInt.format(day.total_tokens || 0)} Token · ${fmtInt.format(day.requests || 0)} 次请求`)
+      h("div", { class: "faint" }, txt("{0} Token · {1} 次请求", fmtInt.format(day.total_tokens || 0), fmtInt.format(day.requests || 0)))
     );
     tip.style.display = "block";
     const r = tip.getBoundingClientRect();

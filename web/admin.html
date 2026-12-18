@@ -168,7 +168,7 @@ header.top h1 { font-size: 19px; margin: 0; font-weight: 650; letter-spacing: -0
   display: flex; align-items: baseline; gap: 4px; flex-wrap: wrap;
 }
 .kpi-value .denom { font-size: 14px; font-weight: 400; color: var(--text-tertiary); }
-.kpi-sub { color: var(--text-tertiary); font-size: 12px; margin-top: 3px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.kpi-sub { color: var(--text-tertiary); font-size: 12px; margin-top: 3px; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 
 .live-dot {
   display: inline-block; width: 7px; height: 7px; border-radius: 50%;
@@ -311,8 +311,8 @@ details.adv summary {
   display: flex; align-items: center; justify-content: space-between;
 }
 details.adv summary::-webkit-details-marker { display: none; }
-details.adv summary::after { content: "展开"; font-size: 12px; color: var(--text-tertiary); }
-details.adv[open] summary::after { content: "收起"; }
+details.adv summary::after { content: attr(data-show); font-size: 12px; color: var(--text-tertiary); }
+details.adv[open] summary::after { content: attr(data-hide); }
 details.adv .adv-body { padding: 4px 12px 12px; }
 
 dialog {
@@ -403,12 +403,13 @@ dialog::backdrop { background: rgb(0 0 0 / 0.4); }
 <dialog id="dlg">
   <div class="dlg-head">
     <h3 id="dlg-title"></h3>
-    <button class="btn small ghost" type="button" data-close aria-label="关闭">关闭</button>
+    <button class="btn small ghost" type="button" data-close>关闭</button>
   </div>
   <div class="dlg-body" id="dlg-body"></div>
   <div class="dlg-foot" id="dlg-foot"></div>
 </dialog>
 
+<script src="i18n.js"></script>
 <script>
 (() => {
 "use strict";
@@ -420,8 +421,6 @@ const MGMT = `/v0/management/${PLUGIN}/`;
 const ME_PATH = ["", "v0", "resource", "plugins", PLUGIN, "me"].join("/");
 const SESSION_KEY = `${PLUGIN}:mgmt-key`;
 
-const fmtCompact = new Intl.NumberFormat("zh-CN", { notation: "compact", maximumFractionDigits: 1 });
-const fmtInt = new Intl.NumberFormat("zh-CN");
 const $ = (sel, root = document) => root.querySelector(sel);
 
 // ---------- safe DOM helpers (never innerHTML with data) ----------
@@ -489,11 +488,9 @@ const num = (n) => fmtCompact.format(Number(n) || 0);
 
 function fmtMoney(v, sym = currencySymbol()) {
   const n = Number(v) || 0;
-  if (n === 0) return `${sym}0.00`;
-  const sign = n < 0 ? "-" : "";
-  const abs = Math.abs(n);
-  if (abs >= 1) return `${sign}${sym}${abs.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
-  return `${sign}${sym}${abs.toFixed(4)}`;
+  const digits = n !== 0 && Math.abs(n) < 1 ? 4 : 2;
+  const value = Math.abs(n).toLocaleString(locale, { minimumFractionDigits: digits, maximumFractionDigits: digits });
+  return `${n < 0 ? "-" : ""}${sym}${value}`;
 }
 
 function fmtCostLimit(limit) {
@@ -505,9 +502,9 @@ function fmtAxisCost(v) {
   const sym = currencySymbol();
   if (!v) return `${sym}0`;
   if (v >= 1000) return `${sym}${fmtCompact.format(v)}`;
-  if (v >= 1) return `${sym}${Number.isInteger(v) ? v : v.toFixed(v < 10 ? 2 : 1)}`;
+  if (v >= 1) return `${sym}${v.toLocaleString(locale, { maximumFractionDigits: v < 10 ? 2 : 1 })}`;
   // Ticks are round steps, so three significant digits keep neighbours distinct.
-  return `${sym}${parseFloat(v.toPrecision(3))}`;
+  return `${sym}${v.toLocaleString(locale, { maximumSignificantDigits: 3 })}`;
 }
 
 function budgetClass(pct) {
@@ -548,7 +545,12 @@ function syncTheme() {
   }
   const theme = pdoc.documentElement.getAttribute("data-theme");
   root.setAttribute("data-theme", theme || "light");
-  if (pdoc.documentElement.lang) root.lang = pdoc.documentElement.lang;
+  if (!preference && !dlg.open && language !== autoLanguage()) {
+    setLanguage();
+    if (state.loaded) render();
+    else if ($(".login")) renderLogin();
+    return;
+  }
   if (state.loaded && view.tab === "overview") renderChart();
 }
 
@@ -599,9 +601,9 @@ async function api(path, { method = "GET", body, query, timeoutMs } = {}) {
   });
   let data = {};
   try { data = await res.json(); } catch { /* non-json */ }
-  if (res.status === 401) throw new AuthError(data.error || "管理密钥无效");
-  if (res.status === 403 && !data.error) throw new AuthError("远程管理未开启（remote-management.allow-remote）或密钥无权限");
-  if (!res.ok) throw new Error(data.error || data.message || `请求失败（${res.status}）`);
+  if (res.status === 401) throw new AuthError(errorText(data.error) || txt("管理密钥无效"));
+  if (res.status === 403 && !data.error) throw new AuthError(txt("远程管理未开启（remote-management.allow-remote）或密钥无权限"));
+  if (!res.ok) throw new Error(errorText(data.error) || errorText(data.message) || txt("请求失败（{0}）", res.status));
   return data;
 }
 
@@ -649,9 +651,9 @@ function toast(msg, isErr) {
 async function copyText(text, msg) {
   try {
     await navigator.clipboard.writeText(text);
-    toast(msg || "已复制");
+    toast(msg || txt("已复制"));
   } catch {
-    prompt("复制下面的内容", text);
+    prompt(txt("复制下面的内容"), text);
   }
 }
 
@@ -809,7 +811,7 @@ function applyLiveUpdate(data) {
   const kpiDot = document.querySelector('[data-live="running-dot"]');
   if (kpiDot) kpiDot.className = "live-dot" + (runningTotal > 0 ? " active" : "");
   const kpiRpm = document.querySelector('[data-live="rpm-total"]');
-  if (kpiRpm) kpiRpm.textContent = `近 1 分钟 ${fmtInt.format(totalRpm)} 次请求`;
+  if (kpiRpm) kpiRpm.textContent = txt("近 1 分钟 {0} 次请求", fmtInt.format(totalRpm));
 }
 
 function updateLiveUserCells(uid, rec, nowSec) {
@@ -826,7 +828,7 @@ function updateLiveUserCells(uid, rec, nowSec) {
     if (maxEl) maxEl.textContent = `/ ${rec.max > 0 ? rec.max : "—"}`;
     if (rec.running > 0 && rec.oldest_started_at > 0) {
       const sec = Math.max(0, Math.round(nowSec - rec.oldest_started_at));
-      ccEl.title = `最早进行中请求已持续 ${sec} 秒`;
+      ccEl.title = txt("最早进行中请求已持续 {0} 秒", sec);
     } else {
       ccEl.removeAttribute("title");
     }
@@ -852,28 +854,28 @@ document.addEventListener("visibilitychange", () => {
 const userById = (id) => state.users.find((u) => u.id === id);
 const groupById = (id) => state.groups.find((g) => g.id === id);
 const keyById = (id) => state.keys.find((k) => k.id === id);
-const userLabel = (id) => (id === 0 ? "原生 Key / 其他" : (userById(id)?.name ?? `已删除用户 #${id}`));
+const userLabel = (id) => (id === 0 ? txt("原生 Key / 其他") : (userById(id)?.name ?? txt("已删除用户 #{0}", id)));
 
 function when(ts) {
   if (!ts) return "—";
   const d = new Date(ts * 1000);
   const diff = (Date.now() - d.getTime()) / 1000;
-  if (diff < 60) return "刚刚";
-  if (diff < 3600) return `${Math.floor(diff / 60)} 分钟前`;
-  if (diff < 86400) return `${Math.floor(diff / 3600)} 小时前`;
-  return d.toLocaleDateString("zh-CN");
+  if (diff < 60) return txt("刚刚");
+  if (diff < 3600) return txt("{0} 分钟前", Math.floor(diff / 60));
+  if (diff < 86400) return txt("{0} 小时前", Math.floor(diff / 3600));
+  return d.toLocaleDateString(locale);
 }
 
 function expiryLabel(u) {
-  if (!u.expires_at) return "永久";
+  if (!u.expires_at) return txt("永久");
   const d = new Date(u.expires_at * 1000 - 1);
-  return d.toLocaleDateString("zh-CN");
+  return d.toLocaleDateString(locale);
 }
 
 function statusBadge(u) {
-  if (u.disabled) return h("span", { class: "status off" }, "已停用");
-  if (u.expires_at && u.expires_at * 1000 <= Date.now()) return h("span", { class: "status bad" }, "已过期");
-  return h("span", { class: "status" }, "正常");
+  if (u.disabled) return h("span", { class: "status off" }, txt("已停用"));
+  if (u.expires_at && u.expires_at * 1000 <= Date.now()) return h("span", { class: "status bad" }, txt("已过期"));
+  return h("span", { class: "status" }, txt("正常"));
 }
 
 function costMeter(spent, limit, subText) {
@@ -896,7 +898,7 @@ function costMeter(spent, limit, subText) {
 }
 
 function modelChipsEl(list, max = 4) {
-  if (!list || !list.length) return h("span", { class: "faint" }, "无");
+  if (!list || !list.length) return h("span", { class: "faint" }, txt("无"));
   const frag = document.createDocumentFragment();
   list.slice(0, max).forEach((m) => frag.appendChild(h("span", { class: "chip" }, m)));
   if (list.length > max) frag.appendChild(h("span", { class: "faint" }, `+${list.length - max}`));
@@ -911,16 +913,16 @@ function dateInputValue(ts) {
 
 function limitSummary(u) {
   const parts = [];
-  if (u.daily_cost_limit > 0) parts.push(`日 ${fmtMoney(u.daily_cost_limit)}`);
-  if (u.monthly_cost_limit > 0) parts.push(`月 ${fmtMoney(u.monthly_cost_limit)}`);
-  if (u.total_cost_limit > 0) parts.push(`累计 ${fmtMoney(u.total_cost_limit)}`);
-  if (u.max_concurrency > 0) parts.push(`并发 ${u.max_concurrency}`);
+  if (u.daily_cost_limit > 0) parts.push(txt("日 {0}", fmtMoney(u.daily_cost_limit)));
+  if (u.monthly_cost_limit > 0) parts.push(txt("月 {0}", fmtMoney(u.monthly_cost_limit)));
+  if (u.total_cost_limit > 0) parts.push(txt("累计 {0}", fmtMoney(u.total_cost_limit)));
+  if (u.max_concurrency > 0) parts.push(txt("并发 {0}", u.max_concurrency));
   if (u.rpm_limit > 0) parts.push(`RPM ${u.rpm_limit}`);
-  if (u.daily_tokens > 0) parts.push(`日 ${num(u.daily_tokens)} Token`);
-  if (u.monthly_tokens > 0) parts.push(`月 ${num(u.monthly_tokens)} Token`);
-  if (u.daily_requests > 0) parts.push(`日 ${num(u.daily_requests)} 次`);
-  if (u.monthly_requests > 0) parts.push(`月 ${num(u.monthly_requests)} 次`);
-  return parts.length ? h("span", { class: "muted", style: { fontSize: "12.5px" } }, parts.join(" · ")) : h("span", { class: "faint" }, "不限");
+  if (u.daily_tokens > 0) parts.push(txt("日 {0} Token", num(u.daily_tokens)));
+  if (u.monthly_tokens > 0) parts.push(txt("月 {0} Token", num(u.monthly_tokens)));
+  if (u.daily_requests > 0) parts.push(txt("日 {0} 次", num(u.daily_requests)));
+  if (u.monthly_requests > 0) parts.push(txt("月 {0} 次", num(u.monthly_requests)));
+  return parts.length ? h("span", { class: "muted", style: { fontSize: "12.5px" } }, parts.join(" · ")) : h("span", { class: "faint" }, txt("不限"));
 }
 
 // ---------- main layout ----------
@@ -928,33 +930,34 @@ function render() {
   const app = $("#app");
   const unpricedCount = (state.unpriced_models || []).length;
   const tabs = [
-    ["overview", "概览"],
-    ["users", "用户"],
-    ["groups", "模型分组"],
-    ["prices", "价格", unpricedCount],
-    ["logs", "请求记录"],
+    ["overview", txt("概览")],
+    ["users", txt("用户")],
+    ["groups", txt("模型分组")],
+    ["prices", txt("价格"), unpricedCount],
+    ["logs", txt("请求记录")],
   ];
 
   const header = h("header", { class: "top" },
-    h("h1", null, "用户分发"),
+    h("h1", null, txt("用户分发")),
     state.version ? h("span", { class: "ver" }, `v${state.version}`) : null,
     unpricedCount > 0 ? h("button", {
       class: "warn-pill",
       type: "button",
-      title: "点击前往「价格」页配置未定价模型",
+      title: txt("点击前往「价格」页配置未定价模型"),
       onClick: () => switchTab("prices")
-    }, h("span", { class: "warn-dot" }), `${unpricedCount} 个模型未设置价格`) : null,
+    }, h("span", { class: "warn-dot" }), txt("{0} 个模型未设置价格", unpricedCount)) : null,
     h("span", { class: "spacer" }),
+    languagePicker(render),
     h("button", {
       class: "btn",
       type: "button",
-      title: meURL() || "先在插件设置里填写 public_base_url",
+      title: meURL() || txt("先在插件设置里填写 public_base_url"),
       onClick: () => {
-        if (!meURL()) { toast("先在插件设置里填写 public_base_url（用户访问 CPA 的地址）", true); return; }
-        copyText(meURL(), "自助查询链接已复制，发给用户即可");
+        if (!meURL()) { toast(txt("先在插件设置里填写 public_base_url（用户访问 CPA 的地址）"), true); return; }
+        copyText(meURL(), txt("自助查询链接已复制，发给用户即可"));
       }
-    }, "复制自助查询链接"),
-    h("button", { class: "btn", type: "button", onClick: refresh }, "刷新")
+    }, txt("复制自助查询链接")),
+    h("button", { class: "btn", type: "button", onClick: refresh }, txt("刷新"))
   );
 
   const nav = h("nav", { class: "tabs", role: "tablist" },
@@ -975,7 +978,7 @@ function render() {
   const main = h("main", { id: "main" });
   setChildren(app,
     header,
-    state.error ? h("div", { class: "notice" }, `插件存储不可用：${state.error}`) : null,
+    state.error ? h("div", { class: "notice" }, txt("插件存储不可用：{0}", errorText(state.error))) : null,
     nav,
     main
   );
@@ -1020,43 +1023,43 @@ function renderOverview() {
 
   const kpis = h("div", { class: "kpis" },
     h("div", { class: "kpi" },
-      h("div", { class: "kpi-label" }, "今日金额"),
+      h("div", { class: "kpi-label" }, txt("今日金额")),
       h("div", { class: "kpi-value" }, fmtMoney(todayCost)),
-      h("div", { class: "kpi-sub" }, `今日 ${num(todayTokens)} Token`)
+      h("div", { class: "kpi-sub" }, txt("今日 {0} Token", num(todayTokens)))
     ),
     h("div", { class: "kpi" },
-      h("div", { class: "kpi-label" }, "本月金额"),
+      h("div", { class: "kpi-label" }, txt("本月金额")),
       h("div", { class: "kpi-value" }, fmtMoney(monthCost)),
-      h("div", { class: "kpi-sub" }, `本月 ${num(monthTokens)} Token${state.timezone ? " · " + state.timezone : ""}`)
+      h("div", { class: "kpi-sub" }, txt("本月 {0} Token{1}", num(monthTokens), state.timezone ? " · " + state.timezone : ""))
     ),
     h("div", { class: "kpi" },
       h("div", { class: "kpi-label" },
         h("span", { class: "live-dot" + (runningTotal > 0 ? " active" : ""), dataset: { live: "running-dot" } }),
-        "当前并发"
+        txt("当前并发")
       ),
       h("div", { class: "kpi-value" },
         h("span", { dataset: { live: "running-total" } }, fmtInt.format(runningTotal))
       ),
-      h("div", { class: "kpi-sub", dataset: { live: "rpm-total" } }, `近 1 分钟 ${fmtInt.format(totalRpm)} 次请求`)
+      h("div", { class: "kpi-sub", dataset: { live: "rpm-total" } }, txt("近 1 分钟 {0} 次请求", fmtInt.format(totalRpm)))
     ),
     h("div", { class: "kpi" },
-      h("div", { class: "kpi-label" }, "今日请求"),
+      h("div", { class: "kpi-label" }, txt("今日请求")),
       h("div", { class: "kpi-value" }, fmtInt.format(todayReq)),
-      h("div", { class: "kpi-sub" }, `历史累计 ${fmtMoney(totalCostAll)}`)
+      h("div", { class: "kpi-sub" }, txt("历史累计 {0}", fmtMoney(totalCostAll)))
     ),
     h("div", { class: "kpi" },
-      h("div", { class: "kpi-label" }, "活跃用户"),
+      h("div", { class: "kpi-label" }, txt("活跃用户")),
       h("div", { class: "kpi-value" },
         String(activeUsers),
         h("span", { class: "denom" }, `/ ${state.users.length}`)
       ),
-      h("div", { class: "kpi-sub" }, "今日活跃 / 全部用户")
+      h("div", { class: "kpi-sub" }, txt("今日活跃 / 全部用户"))
     )
   );
 
   // Spend chart card
   const metricSeg = h("span", { class: "seg" },
-    [["cost", "金额"], ["tokens", "Token"], ["requests", "请求"]].map(([k, label]) =>
+    [["cost", txt("金额")], ["tokens", txt("Token")], ["requests", txt("请求")]].map(([k, label]) =>
       h("button", {
         type: "button",
         "aria-pressed": String(view.metric === k),
@@ -1074,14 +1077,14 @@ function renderOverview() {
           try { await loadUsage(); } catch (err) { handleError(err); return; }
           renderOverview();
         }
-      }, `${d} 天`)
+      }, txt("{0} 天", d))
     )
   );
 
   const chartCard = h("section", { class: "card" },
     h("div", { class: "card-head" },
-      h("h2", null, view.metric === "cost" ? "每日消费" : "每日用量"),
-      h("span", { class: "card-sub" }, `最近 ${view.days} 天`),
+      h("h2", null, view.metric === "cost" ? txt("每日消费") : txt("每日用量")),
+      h("span", { class: "card-sub" }, txt("最近 {0} 天", view.days)),
       h("span", { class: "spacer" }),
       metricSeg,
       rangeSeg
@@ -1093,10 +1096,10 @@ function renderOverview() {
   // Per-user spend & live concurrency table
   const userCard = h("section", { class: "card" },
     h("div", { class: "card-head" },
-      h("h2", null, "用户消费与实时并发"),
-      h("span", { class: "card-sub" }, "默认按今日金额降序 · 并发与 RPM 每 3 秒自动更新"),
+      h("h2", null, txt("用户消费与实时并发")),
+      h("span", { class: "card-sub" }, txt("默认按今日金额降序 · 并发与 RPM 每 3 秒自动更新")),
       h("span", { class: "spacer" }),
-      h("button", { class: "btn small", type: "button", onClick: () => openUserDialog(null) }, "新建用户")
+      h("button", { class: "btn small", type: "button", onClick: () => openUserDialog(null) }, txt("新建用户"))
     ),
     h("div", { class: "table-scroll" }, buildOverviewUsersTable(u))
   );
@@ -1104,7 +1107,7 @@ function renderOverview() {
   // By model card
   const modelCard = h("section", { class: "card" },
     h("div", { class: "card-head" },
-      h("h2", null, `按模型统计（最近 ${view.days} 天）`)
+      h("h2", null, txt("按模型统计（最近 {0} 天）", view.days))
     ),
     h("div", { class: "table-scroll" }, buildModelTable(u))
   );
@@ -1116,8 +1119,8 @@ function renderOverview() {
 function buildOverviewUsersTable(u) {
   if (!state.users.length) {
     return h("div", { class: "empty" },
-      h("div", null, "还没有用户，先新建一个"),
-      h("button", { class: "btn primary", type: "button", onClick: () => openUserDialog(null) }, "新建用户")
+      h("div", null, txt("还没有用户，先新建一个")),
+      h("button", { class: "btn primary", type: "button", onClick: () => openUserDialog(null) }, txt("新建用户"))
     );
   }
 
@@ -1152,19 +1155,19 @@ function buildOverviewUsersTable(u) {
     if (diff !== 0) return diff * view.sortDir;
     if (qb.day.cost !== qa.day.cost) return qb.day.cost - qa.day.cost;
     if (qb.month.cost !== qa.month.cost) return qb.month.cost - qa.month.cost;
-    return a.name.localeCompare(b.name, "zh-CN");
+    return a.name.localeCompare(b.name, locale);
   });
 
   const nowSec = Math.floor(Date.now() / 1000);
   const rows = sorted.map((usr) => {
     const q = qOf(usr);
     const color = userColor.get(usr.id) || "var(--series-other)";
-    const grpName = groupById(usr.group_id)?.name || "无分组";
+    const grpName = groupById(usr.group_id)?.name || txt("无分组");
 
     const ccCell = h("span", {
       class: "live-cell",
       dataset: { liveCc: usr.id },
-      title: q.running > 0 && q.oldest_started_at > 0 ? `最早进行中请求已持续 ${Math.max(0, Math.round(nowSec - q.oldest_started_at))} 秒` : undefined
+      title: q.running > 0 && q.oldest_started_at > 0 ? txt("最早进行中请求已持续 {0} 秒", Math.max(0, Math.round(nowSec - q.oldest_started_at))) : undefined
     },
       h("span", { class: "live-dot" + (q.running > 0 ? " active" : "") }),
       h("span", { class: "running-num" + (q.running > 0 ? " active" : "") }, String(q.running)),
@@ -1192,8 +1195,8 @@ function buildOverviewUsersTable(u) {
       ),
       h("td", { class: "num" }, ccCell),
       h("td", { class: "num" }, rpmCell),
-      h("td", null, costMeter(q.day.cost, usr.daily_cost_limit, `${num(q.day.tokens)} Token · ${fmtInt.format(q.day.requests)} 次`)),
-      h("td", null, costMeter(q.month.cost, usr.monthly_cost_limit, `${num(q.month.tokens)} Token · ${fmtInt.format(q.month.requests)} 次`)),
+      h("td", null, costMeter(q.day.cost, usr.daily_cost_limit, txt("{0} Token · {1} 次", num(q.day.tokens), fmtInt.format(q.day.requests)))),
+      h("td", null, costMeter(q.month.cost, usr.monthly_cost_limit, txt("{0} Token · {1} 次", num(q.month.tokens), fmtInt.format(q.month.requests)))),
       h("td", { class: usr.total_cost_limit > 0 ? "" : "num nowrap" }, totalCell),
       h("td", { class: "nowrap muted", style: { fontSize: "13px" } }, expiryLabel(usr)),
       h("td", { class: "nowrap" }, statusBadge(usr))
@@ -1208,33 +1211,33 @@ function buildOverviewUsersTable(u) {
         h("div", { class: "name-cell" },
           h("span", { class: "name-line" },
             h("span", { class: "swatch", style: { background: "var(--series-other)" } }),
-            "原生 Key / 其他"
+            txt("原生 Key / 其他")
           ),
-          h("small", null, `不受插件限制 · 最近 ${view.days} 天`)
+          h("small", null, txt("不受插件限制 · 最近 {0} 天", view.days))
         )
       ),
       h("td", { class: "num faint" }, "—"),
       h("td", { class: "num faint" }, "—"),
       h("td", { class: "faint", colspan: "2" },
-        `近 ${view.days} 天 ${fmtMoney(nativeUsage.cost || 0)} · ${num(nativeUsage.total_tokens)} Token · ${fmtInt.format(nativeUsage.requests || 0)} 次`
+        txt("近 {0} 天 {1} · {2} Token · {3} 次", view.days, fmtMoney(nativeUsage.cost || 0), num(nativeUsage.total_tokens), fmtInt.format(nativeUsage.requests || 0))
       ),
       h("td", { class: "num faint" }, "—"),
       h("td", { class: "faint" }, "—"),
-      h("td", { class: "faint" }, "原生")
+      h("td", { class: "faint" }, txt("原生"))
     ));
   }
 
   return h("table", null,
     h("thead", null,
       h("tr", null,
-        h("th", null, "名称"),
-        sortHeader("当前并发", "running", true),
+        h("th", null, txt("名称")),
+        sortHeader(txt("当前并发"), "running", true),
         sortHeader("RPM", "rpm", true),
-        sortHeader("今日金额 / 日限额", "day_cost", false),
-        sortHeader("本月金额 / 月限额", "month_cost", false),
-        sortHeader("累计金额", "total_cost", true),
-        h("th", null, "到期"),
-        h("th", null, "状态")
+        sortHeader(txt("今日金额 / 日限额"), "day_cost", false),
+        sortHeader(txt("本月金额 / 月限额"), "month_cost", false),
+        sortHeader(txt("累计金额"), "total_cost", true),
+        h("th", null, txt("到期")),
+        h("th", null, txt("状态"))
       )
     ),
     h("tbody", null, rows)
@@ -1246,20 +1249,20 @@ function buildModelTable(u) {
     const cd = (Number(b[1].cost) || 0) - (Number(a[1].cost) || 0);
     return cd !== 0 ? cd : (b[1].total_tokens || 0) - (a[1].total_tokens || 0);
   });
-  if (!entries.length) return h("div", { class: "empty" }, "这个时间段还没有请求记录。");
+  if (!entries.length) return h("div", { class: "empty" }, txt("这个时间段还没有请求记录。"));
   const unpricedSet = new Set((state.unpriced_models || []).map((m) => m.toLowerCase()));
 
   return h("table", null,
     h("thead", null,
       h("tr", null,
-        h("th", null, "模型"),
-        h("th", { class: "num" }, "金额"),
-        h("th", { class: "num" }, "请求"),
-        h("th", { class: "num" }, "失败"),
-        h("th", { class: "num" }, "输入"),
-        h("th", { class: "num" }, "缓存"),
-        h("th", { class: "num" }, "输出"),
-        h("th", { class: "num" }, "合计 Token")
+        h("th", null, txt("模型")),
+        h("th", { class: "num" }, txt("金额")),
+        h("th", { class: "num" }, txt("请求")),
+        h("th", { class: "num" }, txt("失败")),
+        h("th", { class: "num" }, txt("输入")),
+        h("th", { class: "num" }, txt("缓存")),
+        h("th", { class: "num" }, txt("输出")),
+        h("th", { class: "num" }, txt("合计 Token"))
       )
     ),
     h("tbody", null,
@@ -1272,9 +1275,9 @@ function buildModelTable(u) {
               class: "chip warn",
               type: "button",
               style: { marginLeft: "6px", cursor: "pointer" },
-              title: "点击为该模型设置价格",
+              title: txt("点击为该模型设置价格"),
               onClick: () => { view.prefillPriceModel = m; switchTab("prices"); }
-            }, "未定价") : null
+            }, txt("未定价")) : null
           ),
           h("td", { class: "num", style: { fontWeight: "500" } }, fmtMoney(r.cost || 0)),
           h("td", { class: "num" }, fmtInt.format(r.requests || 0)),
@@ -1298,13 +1301,13 @@ function renderChart() {
   const days = u.days || [];
   if (!days.length) {
     legend.replaceChildren();
-    host.replaceChildren(h("div", { class: "empty" }, "暂无数据。"));
+    host.replaceChildren(h("div", { class: "empty" }, txt("暂无数据。")));
     return;
   }
 
   const metricKey = view.metric === "cost" ? "cost" : (view.metric === "tokens" ? "total_tokens" : "requests");
   const series = [];
-  const other = { id: "other", label: "其他", color: "var(--series-other)", values: days.map(() => 0) };
+  const other = { id: "other", label: txt("其他"), color: "var(--series-other)", values: days.map(() => 0) };
 
   for (const [uid, daily] of Object.entries(u.user_daily || {})) {
     const id = Number(uid);
@@ -1314,7 +1317,7 @@ function renderChart() {
     const color = usr ? userColor.get(id) : null;
     if (!usr || color === "var(--series-other)") {
       vals.forEach((v, i) => { other.values[i] += v; });
-      if (id === 0) other.label = "其他 / 原生 Key";
+      if (id === 0) other.label = txt("其他 / 原生 Key");
       continue;
     }
     series.push({ id, label: usr.name, color, values: vals, order: state.users.indexOf(usr) });
@@ -1326,7 +1329,7 @@ function renderChart() {
   if (!series.length && Array.isArray(u.daily) && u.daily.some((d) => Number(d[metricKey] || 0) > 0)) {
     series.push({
       id: "all",
-      label: "合计",
+      label: txt("合计"),
       color: "var(--series-1)",
       values: days.map((_, i) => Number((u.daily[i] && u.daily[i][metricKey]) || 0))
     });
@@ -1349,8 +1352,8 @@ function renderChart() {
     const hasRequests = (u.totals && (u.totals.requests > 0 || u.totals.total_tokens > 0));
     host.replaceChildren(h("div", { class: "empty" },
       view.metric === "cost" && hasRequests
-        ? "这个时间段消费金额为 0，可到「价格」页配置模型单价后重算历史。"
-        : "这个时间段还没有用量。"
+        ? txt("这个时间段消费金额为 0，可到「价格」页配置模型单价后重算历史。")
+        : txt("这个时间段还没有用量。")
     ));
     return;
   }
@@ -1366,7 +1369,7 @@ function renderChart() {
   const bw = Math.max(4, Math.min(34, slot * 0.6));
   const y = (v) => padT + plotH - (v / top) * plotH;
 
-  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": view.metric === "cost" ? "每日消费" : "每日用量" });
+  const svg = svgEl("svg", { viewBox: `0 0 ${W} ${H}`, role: "img", "aria-label": view.metric === "cost" ? txt("每日消费") : txt("每日用量") });
 
   for (let t = 0; t <= tickCount; t++) {
     const v = t * step;
@@ -1412,8 +1415,8 @@ function renderChart() {
   const tip = $("#tip");
   const fmtVal = (v) => {
     if (view.metric === "cost") return fmtMoney(v);
-    if (view.metric === "tokens") return `${fmtInt.format(v)} Token`;
-    return `${fmtInt.format(v)} 次`;
+    if (view.metric === "tokens") return txt("{0} Token", fmtInt.format(v));
+    return txt("{0} 次", fmtInt.format(v));
   };
 
   host.onmousemove = (e) => {
@@ -1422,7 +1425,7 @@ function renderChart() {
     const i = Number(t.dataset.day);
     const activeRows = series.filter((s) => s.values[i] > 0).reverse();
     setChildren(tip,
-      h("div", { class: "tip-head" }, `${days[i]} · 合计 `, h("strong", null, fmtVal(totals[i]))),
+      h("div", { class: "tip-head" }, txt("{0} · 合计 ", days[i]), h("strong", null, fmtVal(totals[i]))),
       activeRows.length
         ? activeRows.map((s) =>
             h("div", { class: "tip-row" },
@@ -1433,7 +1436,7 @@ function renderChart() {
               h("strong", null, fmtVal(s.values[i]))
             )
           )
-        : h("div", { class: "faint" }, "无记录")
+        : h("div", { class: "faint" }, txt("无记录"))
     );
     tip.style.display = "block";
     const r = tip.getBoundingClientRect();
@@ -1469,12 +1472,12 @@ function renderUsers() {
         h("table", null,
           h("thead", null,
             h("tr", null,
-              h("th", null, "用户"),
-              h("th", null, "分组"),
-              h("th", null, "可用模型"),
-              h("th", null, "额度与速率"),
-              h("th", { class: "num" }, "Key"),
-              h("th", null, "状态"),
+              h("th", null, txt("用户名称")),
+              h("th", null, txt("分组")),
+              h("th", null, txt("可用模型")),
+              h("th", null, txt("额度与速率")),
+              h("th", { class: "num" }, txt("密钥数")),
+              h("th", null, txt("状态")),
               h("th", null, "")
             )
           ),
@@ -1496,13 +1499,13 @@ function renderUsers() {
                 h("td", { class: "num" }, String(u.key_count || 0)),
                 h("td", { class: "nowrap" },
                   statusBadge(u),
-                  u.expires_at ? h("div", { class: "hint" }, `到期 ${expiryLabel(u)}`) : null
+                  u.expires_at ? h("div", { class: "hint" }, txt("到期 {0}", expiryLabel(u))) : null
                 ),
                 h("td", { class: "nowrap", style: { textAlign: "right" } },
                   h("div", { class: "row", style: { justifyContent: "flex-end", gap: "6px", flexWrap: "nowrap" } },
-                    h("button", { class: "btn small", type: "button", onClick: () => openKeysDialog(u) }, "Key"),
-                    h("button", { class: "btn small", type: "button", onClick: () => openUserDialog(u) }, "编辑"),
-                    h("button", { class: "btn small danger", type: "button", onClick: () => deleteUser(u) }, "删除")
+                    h("button", { class: "btn small", type: "button", onClick: () => openKeysDialog(u) }, txt("管理密钥列表")),
+                    h("button", { class: "btn small", type: "button", onClick: () => openUserDialog(u) }, txt("编辑")),
+                    h("button", { class: "btn small danger", type: "button", onClick: () => deleteUser(u) }, txt("删除"))
                   )
                 )
               )
@@ -1511,16 +1514,16 @@ function renderUsers() {
         )
       )
     : h("div", { class: "empty" },
-        h("div", null, "还没有用户，先新建一个"),
-        h("button", { class: "btn primary", type: "button", onClick: () => openUserDialog(null) }, "新建用户")
+        h("div", null, txt("还没有用户，先新建一个")),
+        h("button", { class: "btn primary", type: "button", onClick: () => openUserDialog(null) }, txt("新建用户"))
       );
 
   const usersCard = h("section", { class: "card" },
     h("div", { class: "card-head" },
-      h("h2", null, "用户"),
-      h("span", { class: "card-sub" }, `${state.users.length} 人`),
+      h("h2", null, txt("用户")),
+      h("span", { class: "card-sub" }, txt("{0} 人", state.users.length)),
       h("span", { class: "spacer" }),
-      h("button", { class: "btn primary", type: "button", onClick: () => openUserDialog(null) }, "新建用户")
+      h("button", { class: "btn primary", type: "button", onClick: () => openUserDialog(null) }, txt("新建用户"))
     ),
     tableOrEmpty
   );
@@ -1528,24 +1531,24 @@ function renderUsers() {
   const base = cpaBase();
   const guideBody = base
     ? h("div", { class: "muted", style: { fontSize: "13px", lineHeight: "1.7" } },
-        "给每个人签发一个 Key，他们把客户端的 Base URL 指向 ",
+        txt("给每个人签发一个 Key，他们把客户端的 Base URL 指向 "),
         h("code", null, `${base}/v1`),
-        "（Claude Code 用 ",
+        txt("（Claude Code 用 "),
         h("code", null, base),
-        "）即可。用户可以打开 ",
-        h("a", { href: meURL(), target: "_blank", rel: "noopener noreferrer" }, "自助查询页"),
-        "，输入自己的 Key 查看消费金额、剩余额度、可用模型和单价。原生 ",
+        txt("）即可。用户可以打开 "),
+        h("a", { href: meURL(), target: "_blank", rel: "noopener noreferrer" }, txt("自助查询页")),
+        txt("，输入自己的 Key 查看消费金额、剩余额度、可用模型和单价。原生 "),
         h("code", null, "api-keys"),
-        " 不受本插件限制，适合留给管理员自己用。"
+        txt(" 不受本插件限制，适合留给管理员自己用。")
       )
     : h("div", { class: "notice", style: { marginBottom: "0" } },
-        "还没有设置 CPA 的对外地址。到插件设置里填写 ",
+        txt("还没有设置 CPA 的对外地址。到插件设置里填写 "),
         h("code", null, "public_base_url"),
-        "（例如 https://cpa.example.com），接入说明和自助查询链接才会指向正确的地址。"
+        txt("（例如 https://cpa.example.com），接入说明和自助查询链接才会指向正确的地址。")
       );
 
   const guideCard = h("section", { class: "card" },
-    h("div", { class: "card-head" }, h("h2", null, "怎么发给用户")),
+    h("div", { class: "card-head" }, h("h2", null, txt("怎么发给用户"))),
     guideBody
   );
 
@@ -1553,10 +1556,10 @@ function renderUsers() {
 }
 
 async function deleteUser(u) {
-  if (!confirm(`删除用户「${u.name}」？他的 ${u.key_count || 0} 个 Key 会立即失效，历史用量会保留。`)) return;
+  if (!confirm(txt("删除用户「{0}」？他的 {1} 个 Key 会立即失效，历史用量会保留。", u.name, u.key_count || 0))) return;
   try {
     await api("user/delete", { method: "POST", body: { id: u.id } });
-    toast("已删除");
+    toast(txt("已删除"));
     await refresh();
   } catch (e) { handleError(e); }
 }
@@ -1566,6 +1569,7 @@ const dlg = $("#dlg");
 dlg.addEventListener("click", (e) => { if (e.target.closest("[data-close]")) dlg.close(); });
 
 function openDialog(title, bodyNodes, footNodes) {
+  $("#dlg [data-close]").textContent = txt("关闭");
   $("#dlg-title").textContent = title;
   setChildren($("#dlg-body"), bodyNodes);
   setChildren($("#dlg-foot"), footNodes);
@@ -1575,7 +1579,7 @@ function openDialog(title, bodyNodes, footNodes) {
 // Model picker: known models as checkboxes plus wildcard rules.
 function createModelPicker(initial, { emptyHint, onChange } = {}) {
   const selected = new Set((initial || []).map((m) => m.toLowerCase()));
-  const qInput = h("input", { class: "input", placeholder: "搜索模型，或输入规则如 gpt-5* 后回车" });
+  const qInput = h("input", { class: "input", placeholder: txt("搜索模型，或输入规则如 gpt-5* 后回车") });
   const listEl = h("div", { class: "list" });
   const selEl = h("div", { class: "selected" });
 
@@ -1601,8 +1605,8 @@ function createModelPicker(initial, { emptyHint, onChange } = {}) {
     } else {
       listEl.replaceChildren(h("div", { class: "faint", style: { padding: "6px" } },
         state.models.length
-          ? "没有匹配的模型，回车可作为通配规则添加"
-          : "还没有发现模型：点「刷新列表」，或发一次 /v1/models 请求"
+          ? txt("没有匹配的模型，回车可作为通配规则添加")
+          : txt("还没有发现模型：点「刷新列表」，或发一次 /v1/models 请求")
       ));
     }
 
@@ -1612,13 +1616,13 @@ function createModelPicker(initial, { emptyHint, onChange } = {}) {
           m,
           h("button", {
             type: "button",
-            "aria-label": "移除",
+            "aria-label": txt("移除"),
             onClick: () => { selected.delete(m); draw(); notify(); }
           }, "×")
         )
       ));
     } else {
-      selEl.replaceChildren(h("span", { class: "faint" }, emptyHint || "未选择任何模型"));
+      selEl.replaceChildren(h("span", { class: "faint" }, emptyHint || txt("未选择任何模型")));
     }
   };
 
@@ -1637,21 +1641,21 @@ function createModelPicker(initial, { emptyHint, onChange } = {}) {
   const el = h("div", { class: "picker" },
     h("div", { class: "picker-top" },
       qInput,
-      h("button", { class: "btn small", type: "button", onClick: addRule }, "添加规则"),
-      h("button", { class: "btn small", type: "button", onClick: () => { selected.add("*"); draw(); notify(); } }, "全部模型 *"),
+      h("button", { class: "btn small", type: "button", onClick: addRule }, txt("添加规则")),
+      h("button", { class: "btn small", type: "button", onClick: () => { selected.add("*"); draw(); notify(); } }, txt("全部模型 *")),
       h("button", {
         class: "btn small",
         type: "button",
-        title: "从 CPA 的凭证读取模型",
+        title: txt("从 CPA 的凭证读取模型"),
         onClick: async () => {
           try {
             const r = await api("models/refresh", { method: "POST", body: {} });
             state.models = r.models || [];
             draw();
-            toast(r.added ? "已更新模型列表" : "没有新模型");
+            toast(r.added ? txt("已更新模型列表") : txt("没有新模型"));
           } catch (e) { handleError(e); }
         }
-      }, "刷新列表")
+      }, txt("刷新列表"))
     ),
     listEl,
     selEl
@@ -1664,39 +1668,39 @@ function createModelPicker(initial, { emptyHint, onChange } = {}) {
 function openGroupDialog(g) {
   const nameIn = h("input", { maxlength: "40", required: true, value: g?.name || "" });
   const noteIn = h("input", { maxlength: "120", value: g?.note || "" });
-  const picker = createModelPicker(g?.models, { emptyHint: "未选择：这个分组的用户将无法调用任何模型" });
+  const picker = createModelPicker(g?.models, { emptyHint: txt("未选择：这个分组的用户将无法调用任何模型") });
 
   openDialog(
-    g ? `编辑分组：${g.name}` : "新建分组",
+    g ? txt("编辑分组：{0}", g.name) : txt("新建分组"),
     [
       h("div", { class: "grid2" },
-        h("label", { class: "field" }, "名称", nameIn),
-        h("label", { class: "field" }, "备注", noteIn)
+        h("label", { class: "field" }, txt("名称"), nameIn),
+        h("label", { class: "field" }, txt("备注"), noteIn)
       ),
       h("div", { style: { marginTop: "14px" } },
         h("div", { class: "muted", style: { fontSize: "13px", marginBottom: "6px" } },
-          "允许的模型 ",
-          h("span", { class: "hint" }, "勾选具体模型，或添加通配规则（* 匹配任意字符）")
+          txt("允许的模型 "),
+          h("span", { class: "hint" }, txt("勾选具体模型，或添加通配规则（* 匹配任意字符）"))
         ),
         picker.el
       )
     ],
     [
-      h("button", { class: "btn", type: "button", dataset: { close: "1" } }, "取消"),
+      h("button", { class: "btn", type: "button", dataset: { close: "1" } }, txt("取消")),
       h("button", {
         class: "btn primary",
         type: "button",
         onClick: async () => {
           const body = { id: g?.id || 0, name: nameIn.value.trim(), note: noteIn.value.trim(), models: picker.values() };
-          if (!body.name) { toast("请填写分组名称", true); nameIn.focus(); return; }
+          if (!body.name) { toast(txt("请填写分组名称"), true); nameIn.focus(); return; }
           try {
             await api("group/save", { method: "POST", body });
             dlg.close();
-            toast("已保存");
+            toast(txt("已保存"));
             await refresh();
           } catch (e) { handleError(e); }
         }
-      }, "保存")
+      }, txt("保存"))
     ]
   );
 }
@@ -1705,7 +1709,7 @@ function moneyField(label, val, hint) {
   const inp = h("input", {
     type: "number", min: "0", step: "any",
     value: val > 0 ? String(val) : "",
-    placeholder: "0 = 不限"
+    placeholder: txt("0 = 不限")
   });
   const wrap = h("label", { class: "field" },
     label,
@@ -1722,7 +1726,7 @@ function intField(label, val, hint) {
   const inp = h("input", {
     type: "number", min: "0", step: "1",
     value: val > 0 ? String(val) : "",
-    placeholder: "0 = 不限"
+    placeholder: txt("0 = 不限")
   });
   const wrap = h("label", { class: "field" },
     label,
@@ -1736,26 +1740,26 @@ function openUserDialog(u) {
   const nameIn = h("input", { maxlength: "40", required: true, value: u?.name || "" });
   const noteIn = h("input", { maxlength: "120", value: u?.note || "" });
   const grpSel = h("select", { value: String(u?.group_id || 0) },
-    h("option", { value: "0" }, "不使用分组"),
+    h("option", { value: "0" }, txt("不使用分组")),
     state.groups.map((g) => h("option", { value: String(g.id), selected: u?.group_id === g.id }, g.name))
   );
   const expIn = h("input", { type: "date", value: dateInputValue(u?.expires_at) });
   const disIn = h("input", { type: "checkbox", checked: Boolean(u?.disabled) });
 
   // Cost limits
-  const dc = moneyField("每日金额上限", u?.daily_cost_limit);
-  const mc = moneyField("每月金额上限", u?.monthly_cost_limit);
-  const tc = moneyField("累计金额上限", u?.total_cost_limit);
+  const dc = moneyField(txt("每日金额上限"), u?.daily_cost_limit);
+  const mc = moneyField(txt("每月金额上限"), u?.monthly_cost_limit);
+  const tc = moneyField(txt("累计金额上限"), u?.total_cost_limit);
 
   // Rate limits
-  const cc = intField("最大并发", u?.max_concurrency, "同时进行中的请求数");
-  const rpm = intField("每分钟请求数（RPM）", u?.rpm_limit, "最近 60 秒内允许的请求数");
+  const cc = intField(txt("最大并发"), u?.max_concurrency, txt("同时进行中的请求数"));
+  const rpm = intField(txt("每分钟请求数（RPM）"), u?.rpm_limit, txt("最近 60 秒内允许的请求数"));
 
   // Advanced token/request limits
-  const dt = intField("每日 Token 上限", u?.daily_tokens);
-  const mt = intField("每月 Token 上限", u?.monthly_tokens);
-  const dr = intField("每日请求上限", u?.daily_requests);
-  const mr = intField("每月请求上限", u?.monthly_requests);
+  const dt = intField(txt("每日 Token 上限"), u?.daily_tokens);
+  const mt = intField(txt("每月 Token 上限"), u?.monthly_tokens);
+  const dr = intField(txt("每日请求上限"), u?.daily_requests);
+  const mr = intField(txt("每月请求上限"), u?.monthly_requests);
   const hasAdvanced = Boolean(u && (u.daily_tokens || u.monthly_tokens || u.daily_requests || u.monthly_requests));
 
   const effEl = h("span");
@@ -1765,42 +1769,42 @@ function openUserDialog(u) {
     if (all.length) {
       effEl.replaceChildren(modelChipsEl(all, 12));
     } else {
-      effEl.replaceChildren(h("span", { style: { color: "var(--budget-bad)" } }, "无——该用户将无法调用任何模型"));
+      effEl.replaceChildren(h("span", { style: { color: "var(--budget-bad)" } }, txt("无——该用户将无法调用任何模型")));
     }
   };
-  const picker = createModelPicker(u?.extra_models, { emptyHint: "无额外模型", onChange: updateEffective });
+  const picker = createModelPicker(u?.extra_models, { emptyHint: txt("无额外模型"), onChange: updateEffective });
   grpSel.addEventListener("change", updateEffective);
   updateEffective();
 
   const body = [
     h("div", { class: "grid2" },
-      h("label", { class: "field" }, "名称", nameIn),
-      h("label", { class: "field" }, "备注", noteIn),
-      h("label", { class: "field" }, "模型分组", grpSel),
-      h("label", { class: "field" }, "到期日", expIn, h("span", { class: "hint" }, "留空为永久；到期当天结束后停止服务"))
+      h("label", { class: "field" }, txt("名称"), nameIn),
+      h("label", { class: "field" }, txt("备注"), noteIn),
+      h("label", { class: "field" }, txt("所属分组"), grpSel),
+      h("label", { class: "field" }, txt("到期日"), expIn, h("span", { class: "hint" }, txt("留空为永久；到期当天结束后停止服务")))
     ),
     h("div", { style: { marginTop: "10px" } },
-      h("label", { class: "check" }, disIn, "停用该用户")
+      h("label", { class: "check" }, disIn, txt("停用该用户"))
     ),
 
     // Money quota section
     h("div", { class: "form-section" },
       h("div", { class: "form-section-title" },
-        "金额额度",
-        h("span", { class: "hint", style: { fontWeight: "400" } }, "0 或留空为不限")
+        txt("金额额度"),
+        h("span", { class: "hint", style: { fontWeight: "400" } }, txt("0 或留空为不限"))
       ),
       h("div", { class: "grid3" }, dc.wrap, mc.wrap, tc.wrap)
     ),
 
     // Rate section
     h("div", { class: "form-section" },
-      h("div", { class: "form-section-title" }, "速率与并发"),
+      h("div", { class: "form-section-title" }, txt("速率与并发")),
       h("div", { class: "grid2" }, cc.wrap, rpm.wrap)
     ),
 
     // Collapsible advanced limits
     h("details", { class: "adv", open: hasAdvanced },
-      h("summary", null, "高级额度（Token / 请求次数上限）"),
+      h("summary", { dataset: { show: txt("展开"), hide: txt("收起") } }, txt("高级额度（Token / 请求次数上限）")),
       h("div", { class: "adv-body" },
         h("div", { class: "grid2" }, dt.wrap, mt.wrap, dr.wrap, mr.wrap)
       )
@@ -1809,22 +1813,22 @@ function openUserDialog(u) {
     // Extra models
     h("div", { class: "form-section" },
       h("div", { class: "form-section-title" },
-        "额外允许的模型",
-        h("span", { class: "hint", style: { fontWeight: "400" } }, "与分组的模型合并生效")
+        txt("额外允许的模型"),
+        h("span", { class: "hint", style: { fontWeight: "400" } }, txt("与分组的模型合并生效"))
       ),
       picker.el,
-      h("div", { style: { marginTop: "10px", fontSize: "13px" }, class: "muted" }, "实际可用：", effEl)
+      h("div", { style: { marginTop: "10px", fontSize: "13px" }, class: "muted" }, txt("实际可用："), effEl)
     ),
     h("p", { class: "hint", style: { marginBottom: "0" } },
-      "金额与 Token 上限在请求开始前检查，单个进行中的请求可能略微超出，超出后的下一次请求会被拒绝。"
+      txt("金额与 Token 上限在请求开始前检查，单个进行中的请求可能略微超出，超出后的下一次请求会被拒绝。")
     )
   ];
 
   openDialog(
-    u ? `编辑用户：${u.name}` : "新建用户",
+    u ? txt("编辑用户：{0}", u.name) : txt("新建用户"),
     body,
     [
-      h("button", { class: "btn", type: "button", dataset: { close: "1" } }, "取消"),
+      h("button", { class: "btn", type: "button", dataset: { close: "1" } }, txt("取消")),
       h("button", {
         class: "btn primary",
         type: "button",
@@ -1855,11 +1859,11 @@ function openUserDialog(u) {
             daily_requests: intv(dr.input),
             monthly_requests: intv(mr.input),
           };
-          if (!payload.name) { toast("请填写用户名称", true); nameIn.focus(); return; }
+          if (!payload.name) { toast(txt("请填写用户名称"), true); nameIn.focus(); return; }
           try {
             const r = await api("user/save", { method: "POST", body: payload });
             dlg.close();
-            toast("已保存");
+            toast(txt("已保存"));
             await refresh();
             if (!u) {
               const created = userById(r.id);
@@ -1867,7 +1871,7 @@ function openUserDialog(u) {
             }
           } catch (e) { handleError(e); }
         }
-      }, "保存")
+      }, txt("保存"))
     ]
   );
 }
@@ -1877,7 +1881,7 @@ function openKeysDialog(u, fresh) {
     const keys = state.keys.filter((k) => k.user_id === u.id);
     const kNameIn = h("input", {
       class: "input",
-      placeholder: "Key 名称，例如 笔记本 / Claude Code",
+      placeholder: txt("Key 名称，例如 笔记本 / Claude Code"),
       maxlength: "40",
       style: { flex: "1" }
     });
@@ -1885,25 +1889,25 @@ function openKeysDialog(u, fresh) {
     const newKeyBox = newKey
       ? h("div", { class: "keybox" },
           h("div", { style: { marginBottom: "6px" } },
-            h("strong", null, "新 Key 已生成 "),
-            h("span", { class: "hint" }, "只显示这一次，请现在复制")
+            h("strong", null, txt("新 Key 已生成 ")),
+            h("span", { class: "hint" }, txt("只显示这一次，请现在复制"))
           ),
           h("div", { class: "mono" }, newKey),
           h("div", { class: "row", style: { marginTop: "10px" } },
-            h("button", { class: "btn small primary", type: "button", onClick: () => copyText(newKey, "Key 已复制") }, "复制 Key"),
+            h("button", { class: "btn small primary", type: "button", onClick: () => copyText(newKey, txt("Key 已复制")) }, txt("复制 Key")),
             h("button", {
               class: "btn small",
               type: "button",
               onClick: () => {
-                const base = cpaBase() || "<CPA 地址>";
+                const base = cpaBase() || txt("<CPA 地址>");
                 const text =
-                  `OpenAI 兼容 Base URL：${base}/v1\n` +
-                  `Claude Code（ANTHROPIC_BASE_URL）：${base}\n` +
-                  `API Key：${newKey}` +
-                  (meURL() ? `\n自助查询：${meURL()}` : "");
-                copyText(text, "接入说明已复制");
+                  txt("OpenAI 兼容 Base URL：{0}/v1\n", base) +
+                  txt("Claude Code（ANTHROPIC_BASE_URL）：{0}\n", base) +
+                  txt("API Key：{0}", newKey) +
+                  (meURL() ? txt("\n自助查询：{0}", meURL()) : "");
+                copyText(text, txt("接入说明已复制"));
               }
-            }, "复制接入说明")
+            }, txt("复制接入说明"))
           )
         )
       : null;
@@ -1913,11 +1917,11 @@ function openKeysDialog(u, fresh) {
           h("table", null,
             h("thead", null,
               h("tr", null,
-                h("th", null, "名称"),
-                h("th", null, "Key"),
-                h("th", null, "创建"),
-                h("th", null, "最近使用"),
-                h("th", null, "状态"),
+                h("th", null, txt("名称")),
+                h("th", null, txt("Key")),
+                h("th", null, txt("创建")),
+                h("th", null, txt("最近使用")),
+                h("th", null, txt("状态")),
                 h("th", null, "")
               )
             ),
@@ -1926,9 +1930,9 @@ function openKeysDialog(u, fresh) {
                 h("tr", null,
                   h("td", null, k.name || "—"),
                   h("td", { class: "mono nowrap" }, k.hint),
-                  h("td", { class: "nowrap" }, new Date(k.created_at * 1000).toLocaleDateString("zh-CN")),
+                  h("td", { class: "nowrap" }, new Date(k.created_at * 1000).toLocaleDateString(locale)),
                   h("td", { class: "nowrap" }, when(k.last_used_at)),
-                  h("td", { class: "nowrap" }, k.disabled ? h("span", { class: "status off" }, "已停用") : h("span", { class: "status" }, "可用")),
+                  h("td", { class: "nowrap" }, k.disabled ? h("span", { class: "status off" }, txt("密钥已停用")) : h("span", { class: "status" }, txt("可用"))),
                   h("td", { class: "nowrap", style: { textAlign: "right" } },
                     h("div", { class: "row", style: { justifyContent: "flex-end", gap: "6px", flexWrap: "nowrap" } },
                       h("button", {
@@ -1941,19 +1945,19 @@ function openKeysDialog(u, fresh) {
                             draw();
                           } catch (e) { handleError(e); }
                         }
-                      }, k.disabled ? "启用" : "停用"),
+                      }, k.disabled ? txt("启用") : txt("停用")),
                       h("button", {
                         class: "btn small danger",
                         type: "button",
                         onClick: async () => {
-                          if (!confirm(`删除 Key「${k.name || k.hint}」？使用它的客户端会立即无法访问。`)) return;
+                          if (!confirm(txt("删除 Key「{0}」？使用它的客户端会立即无法访问。", k.name || k.hint))) return;
                           try {
                             await api("key/delete", { method: "POST", body: { id: k.id } });
                             await loadState();
                             draw();
                           } catch (e) { handleError(e); }
                         }
-                      }, "删除")
+                      }, txt("删除"))
                     )
                   )
                 )
@@ -1961,7 +1965,7 @@ function openKeysDialog(u, fresh) {
             )
           )
         )
-      : h("div", { class: "empty" }, fresh ? "用户已创建，给他签发第一个 Key 吧。" : "还没有 Key。");
+      : h("div", { class: "empty" }, fresh ? txt("用户已创建，给他签发第一个 Key 吧。") : txt("还没有 Key。"));
 
     const createKey = async () => {
       try {
@@ -1973,16 +1977,16 @@ function openKeysDialog(u, fresh) {
     kNameIn.addEventListener("keydown", (e) => { if (e.key === "Enter") { e.preventDefault(); createKey(); } });
 
     openDialog(
-      `${u.name} 的 Key`,
+      txt("{0} 的 Key", u.name),
       [
         newKeyBox,
         listEl,
         h("div", { class: "row", style: { marginTop: "14px" } },
           kNameIn,
-          h("button", { class: "btn primary", type: "button", onClick: createKey }, "签发新 Key")
+          h("button", { class: "btn primary", type: "button", onClick: createKey }, txt("签发新 Key"))
         )
       ],
-      h("button", { class: "btn", type: "button", dataset: { close: "1" } }, "完成")
+      h("button", { class: "btn", type: "button", dataset: { close: "1" } }, txt("完成"))
     );
   };
 
@@ -2000,9 +2004,9 @@ function renderGroups() {
         h("table", null,
           h("thead", null,
             h("tr", null,
-              h("th", null, "分组"),
-              h("th", null, "模型"),
-              h("th", { class: "num" }, "用户数"),
+              h("th", null, txt("分组")),
+              h("th", null, txt("模型")),
+              h("th", { class: "num" }, txt("用户数")),
               h("th", null, "")
             )
           ),
@@ -2019,20 +2023,20 @@ function renderGroups() {
                 h("td", { class: "num" }, String(count(g.id))),
                 h("td", { class: "nowrap", style: { textAlign: "right" } },
                   h("div", { class: "row", style: { justifyContent: "flex-end", gap: "6px", flexWrap: "nowrap" } },
-                    h("button", { class: "btn small", type: "button", onClick: () => openGroupDialog(g) }, "编辑"),
+                    h("button", { class: "btn small", type: "button", onClick: () => openGroupDialog(g) }, txt("编辑")),
                     h("button", {
                       class: "btn small danger",
                       type: "button",
                       onClick: async () => {
                         const n = count(g.id);
-                        if (!confirm(`删除分组「${g.name}」？${n ? `${n} 个用户会变成无分组，只保留各自的额外模型。` : ""}`)) return;
+                        if (!confirm(txt("删除分组「{0}」？", g.name) + (n ? txt("{0} 个用户会变成无分组，只保留各自的额外模型。", n) : ""))) return;
                         try {
                           await api("group/delete", { method: "POST", body: { id: g.id } });
-                          toast("已删除");
+                          toast(txt("已删除"));
                           await refresh();
                         } catch (e) { handleError(e); }
                       }
-                    }, "删除")
+                    }, txt("删除"))
                   )
                 )
               )
@@ -2041,24 +2045,24 @@ function renderGroups() {
         )
       )
     : h("div", { class: "empty" },
-        h("div", null, "还没有分组。例如建一个「基础」分组只放便宜模型，再建一个「全部」分组用 * 放开所有模型。"),
-        h("button", { class: "btn primary", type: "button", onClick: () => openGroupDialog(null) }, "新建分组")
+        h("div", null, txt("还没有分组。例如建一个「基础」分组只放便宜模型，再建一个「全部」分组用 * 放开所有模型。")),
+        h("button", { class: "btn primary", type: "button", onClick: () => openGroupDialog(null) }, txt("新建分组"))
       );
 
   const groupsCard = h("section", { class: "card" },
     h("div", { class: "card-head" },
-      h("h2", null, "模型分组"),
-      h("span", { class: "card-sub" }, "一组可复用的模型白名单，用户可再单独追加"),
+      h("h2", null, txt("模型分组")),
+      h("span", { class: "card-sub" }, txt("一组可复用的模型白名单，用户可再单独追加")),
       h("span", { class: "spacer" }),
-      h("button", { class: "btn primary", type: "button", onClick: () => openGroupDialog(null) }, "新建分组")
+      h("button", { class: "btn primary", type: "button", onClick: () => openGroupDialog(null) }, txt("新建分组"))
     ),
     groupsContent
   );
 
   const modelsCard = h("section", { class: "card" },
     h("div", { class: "card-head" },
-      h("h2", null, "已发现的模型"),
-      h("span", { class: "card-sub" }, `${state.models.length} 个`),
+      h("h2", null, txt("已发现的模型")),
+      h("span", { class: "card-sub" }, txt("{0} 个", state.models.length)),
       h("span", { class: "spacer" }),
       h("button", {
         class: "btn",
@@ -2068,18 +2072,18 @@ function renderGroups() {
             const r = await api("models/refresh", { method: "POST", body: {} });
             state.models = r.models || [];
             renderGroups();
-            toast(r.added ? "已更新" : "没有新模型");
+            toast(r.added ? txt("已更新") : txt("没有新模型"));
           } catch (e) { handleError(e); }
         }
-      }, "从 CPA 刷新")
+      }, txt("从 CPA 刷新"))
     ),
     h("div", null,
       state.models.length
         ? state.models.map((m) => h("span", { class: "chip" }, m))
-        : h("span", { class: "faint" }, "还没有。点「从 CPA 刷新」，或用任意 Key 请求一次 /v1/models。")
+        : h("span", { class: "faint" }, txt("还没有。点「从 CPA 刷新」，或用任意 Key 请求一次 /v1/models。"))
     ),
     h("p", { class: "hint", style: { marginBottom: "0" } },
-      "列表来自 CPA 凭证的模型、/v1/models 的返回和实际请求。模型别名会在第一次出现在 /v1/models 后加入。"
+      txt("列表来自 CPA 凭证的模型、/v1/models 的返回和实际请求。模型别名会在第一次出现在 /v1/models 后加入。")
     )
   );
 
@@ -2100,18 +2104,18 @@ function renderPrices() {
   const addModel = h("input", {
     class: "input mono",
     list: "known-models-list",
-    placeholder: "模型名或通配规则，如 gpt-5*",
+    placeholder: txt("模型名或通配规则，如 gpt-5*"),
     value: view.prefillPriceModel || ""
   });
   const addIn = h("input", { class: "input tnum", type: "number", min: "0", step: "any", placeholder: "0" });
   const addCached = h("input", { class: "input tnum", type: "number", min: "0", step: "any", placeholder: "0" });
   const addOut = h("input", { class: "input tnum", type: "number", min: "0", step: "any", placeholder: "0" });
   const addReq = h("input", { class: "input tnum", type: "number", min: "0", step: "any", placeholder: "0" });
-  const addNote = h("input", { class: "input", placeholder: "备注（可选）", maxlength: "120" });
+  const addNote = h("input", { class: "input", placeholder: txt("备注（可选）"), maxlength: "120" });
 
   const submitAdd = async () => {
     const model = addModel.value.trim();
-    if (!model) { toast("请填写模型名称或规则", true); addModel.focus(); return; }
+    if (!model) { toast(txt("请填写模型名称或规则"), true); addModel.focus(); return; }
     const body = {
       model,
       input: Math.max(0, Number(addIn.value) || 0),
@@ -2124,7 +2128,7 @@ function renderPrices() {
       const r = await api("price/save", { method: "POST", body });
       view.prefillPriceModel = "";
       const filled = (r.backfilled_models || []).length;
-      toast(filled ? `已保存价格：${model}，已补算 ${filled} 个模型的历史金额` : `已保存价格：${model}`);
+      toast(filled ? txt("已保存价格：{0}，已补算 {1} 个模型的历史金额", model, filled) : txt("已保存价格：{0}", model));
       if (filled && state.usage) await loadUsage();
       await loadState();
       render();
@@ -2139,10 +2143,10 @@ function renderPrices() {
   const unpricedBox = (state.unpriced_models && state.unpriced_models.length)
     ? h("div", { class: "notice warn-box" },
         h("div", { style: { fontWeight: "600", color: "var(--warn-text)" } },
-          `${state.unpriced_models.length} 个已产生用量的模型未匹配到价格规则`
+          txt("{0} 个已产生用量的模型未匹配到价格规则", state.unpriced_models.length)
         ),
         h("div", { class: "hint", style: { marginTop: "2px" } },
-          "官方价格表里查不到这些模型（多为 CPA 内部名称或别名），需要手动填写。点击模型即可填入新增栏。"
+          txt("官方价格表里查不到这些模型（多为 CPA 内部名称或别名），需要手动填写。点击模型即可填入新增栏。")
         ),
         h("div", { class: "unpriced-list" },
           state.unpriced_models.map((m) =>
@@ -2156,7 +2160,7 @@ function renderPrices() {
                   addIn.focus();
                   addModel.scrollIntoView({ behavior: "smooth", block: "center" });
                 }
-              }, "添加价格")
+              }, txt("添加价格"))
             )
           )
         )
@@ -2167,73 +2171,74 @@ function renderPrices() {
     class: "btn",
     type: "button",
     onClick: async () => {
-      if (!confirm("按当前价格重新计算全部历史金额？")) return;
+      if (!confirm(txt("按当前价格重新计算全部历史金额？"))) return;
       recomputeBtn.disabled = true;
-      recomputeBtn.textContent = "重算中…";
+      recomputeBtn.textContent = txt("重算中…");
       try {
         const r = await api("prices/recompute", { method: "POST", body: {} });
-        toast(`历史金额重算完成（更新 ${fmtInt.format(r.updated || 0)} 条）`);
+        toast(txt("历史金额重算完成（更新 {0} 条）", fmtInt.format(r.updated || 0)));
         await loadState();
         if (state.usage) await loadUsage();
         render();
       } catch (e) {
         recomputeBtn.disabled = false;
-        recomputeBtn.textContent = "按当前价格重算历史";
+        recomputeBtn.textContent = txt("按当前价格重算历史");
         handleError(e);
       }
     }
-  }, "按当前价格重算历史");
+  }, txt("按当前价格重算历史"));
 
   // Automatic price sync status
   const ps = state.price_sync;
   const ago = (ts) => {
-    if (!ts) return "从未";
+    if (!ts) return txt("从未");
     const sec = Math.max(0, Math.round(Date.now() / 1000 - ts));
-    if (sec < 90) return "刚刚";
-    if (sec < 3600) return `${Math.round(sec / 60)} 分钟前`;
-    if (sec < 86400) return `${Math.round(sec / 3600)} 小时前`;
-    return `${Math.round(sec / 86400)} 天前`;
+    if (sec < 90) return txt("刚刚");
+    if (sec < 3600) return txt("{0} 分钟前", Math.round(sec / 60));
+    if (sec < 86400) return txt("{0} 小时前", Math.round(sec / 3600));
+    const days = Math.round(sec / 86400);
+    return days === 1 ? txt("1 天前") : txt("{0} 天前", days);
   };
   const syncBtn = h("button", {
     class: "btn small",
     type: "button",
     onClick: async () => {
       syncBtn.disabled = true;
-      syncBtn.textContent = "同步中…";
+      syncBtn.textContent = txt("同步中…");
       try {
         const r = await api("prices/sync", { method: "POST", body: {} });
-        toast(r.updated ? `已同步，更新 ${r.updated} 个模型价格` : "已同步，价格没有变化");
+        toast(r.updated ? txt("已同步，更新 {0} 个模型价格", r.updated) : txt("已同步，价格没有变化"));
         await loadState();
         if (state.usage) await loadUsage();
         render();
       } catch (e) {
         syncBtn.disabled = false;
-        syncBtn.textContent = "立即同步";
+        syncBtn.textContent = txt("立即同步");
         handleError(e);
       }
     }
-  }, "立即同步");
+  }, txt("立即同步"));
   const syncBar = ps ? h("div", { class: "sync-bar" },
-    h("span", null, h("strong", null, ps.enabled ? "自动同步官方价格" : "自动同步已关闭"),
-      `（LiteLLM 优先，OpenRouter 补充；每 ${state.config.price_sync_hours || 12} 小时）`),
-    h("span", null, `上次：${ago(ps.last_at)}`),
-    ps.last_at ? h("span", null, `匹配 ${ps.matched || 0} 个`) : null,
+    h("span", null, h("strong", null, ps.enabled ? txt("自动同步官方价格") : txt("自动同步已关闭")),
+      txt("（LiteLLM 优先，OpenRouter 补充；每 {0} 小时）", state.config.price_sync_hours || 12)),
+    h("span", null, txt("上次：{0}", ago(ps.last_at))),
+    ps.last_at ? h("span", null, txt("匹配 {0} 个", ps.matched || 0)) : null,
     (ps.unmatched && ps.unmatched.length)
-      ? h("span", { title: ps.unmatched.join("\n") }, `${ps.unmatched.length} 个查不到官方价：${ps.unmatched.slice(0, 4).join("、")}${ps.unmatched.length > 4 ? " 等" : ""}`)
+      ? h("span", { title: ps.unmatched.join("\n") }, txt("{0} 个查不到官方价：{1}", ps.unmatched.length, ps.unmatched.slice(0, 4).join(language === "zh" ? "、" : ", ")) + (ps.unmatched.length > 4 ? txt(" 等") : ""))
       : null,
-    ps.error ? h("span", { class: "err" }, ps.error) : null,
+    ps.error ? h("span", { class: "err" }, errorText(ps.error)) : null,
     h("span", { class: "spacer" }),
     syncBtn
   ) : null;
 
   const addBar = h("div", { class: "price-add-bar" },
-    h("label", { class: "field span-full" }, "模型 / 通配规则", addModel),
-    h("label", { class: "field" }, `输入 (${sym}/1M)`, addIn),
-    h("label", { class: "field" }, `缓存输入 (${sym}/1M)`, addCached),
-    h("label", { class: "field" }, `输出 (${sym}/1M)`, addOut),
-    h("label", { class: "field" }, `每次请求 (${sym})`, addReq),
-    h("label", { class: "field" }, "备注", addNote),
-    h("button", { class: "btn primary", type: "button", onClick: submitAdd }, "添加价格")
+    h("label", { class: "field span-full" }, txt("模型 / 通配规则"), addModel),
+    h("label", { class: "field" }, txt("输入 ({0}/1M)", sym), addIn),
+    h("label", { class: "field" }, txt("缓存输入 ({0}/1M)", sym), addCached),
+    h("label", { class: "field" }, txt("输出 ({0}/1M)", sym), addOut),
+    h("label", { class: "field" }, txt("每次请求 ({0})", sym), addReq),
+    h("label", { class: "field" }, txt("备注"), addNote),
+    h("button", { class: "btn primary", type: "button", onClick: submitAdd }, txt("添加价格"))
   );
 
   // Existing prices editable table
@@ -2251,15 +2256,15 @@ function renderPrices() {
     const srcLabel = { litellm: "LiteLLM", openrouter: "OpenRouter" }[orig.source] || orig.source;
     const srcChip = h("span", {
       class: isAuto ? "chip src auto" : "chip src",
-      title: isAuto ? "自动同步的官方价格，会随数据源更新；手动修改后改为固定价格" : "手动填写，自动同步不会覆盖"
-    }, isAuto ? srcLabel : "手动");
+      title: isAuto ? txt("自动同步的官方价格，会随数据源更新；手动修改后改为固定价格") : txt("手动填写，自动同步不会覆盖")
+    }, isAuto ? srcLabel : txt("手动"));
     const mIn = h("input", { class: "cell-in model-in", list: "known-models-list", value: orig.model });
     const inIn = h("input", { class: "cell-in num-in", type: "number", min: "0", step: "any", value: String(orig.input) });
     const caIn = h("input", { class: "cell-in num-in", type: "number", min: "0", step: "any", value: String(orig.cached) });
     const outIn = h("input", { class: "cell-in num-in", type: "number", min: "0", step: "any", value: String(orig.output) });
     const reqIn = h("input", { class: "cell-in num-in", type: "number", min: "0", step: "any", value: String(orig.per_request) });
     const noteIn = h("input", { class: "cell-in note-in", value: orig.note, maxlength: "120", placeholder: "—" });
-    const saveBtn = h("button", { class: "btn small", type: "button", disabled: true }, "保存");
+    const saveBtn = h("button", { class: "btn small", type: "button", disabled: true }, txt("保存"));
     const tr = h("tr");
 
     const checkDirty = () => {
@@ -2277,7 +2282,7 @@ function renderPrices() {
 
     const doSave = async () => {
       const newModel = mIn.value.trim();
-      if (!newModel) { toast("模型名称不能为空", true); mIn.focus(); return; }
+      if (!newModel) { toast(txt("模型名称不能为空"), true); mIn.focus(); return; }
       const body = {
         model: newModel,
         input: Math.max(0, Number(inIn.value) || 0),
@@ -2287,10 +2292,10 @@ function renderPrices() {
         note: noteIn.value.trim(),
       };
       if (newModel !== orig.model) body.old_model = orig.model;
-      if (isAuto && !confirm("改成手动价格后，这个模型不再随官方价格自动更新。继续？")) return;
+      if (isAuto && !confirm(txt("改成手动价格后，这个模型不再随官方价格自动更新。继续？"))) return;
       try {
         await api("price/save", { method: "POST", body });
-        toast(`已更新价格：${newModel}`);
+        toast(txt("已更新价格：{0}", newModel));
         await loadState();
         render();
       } catch (e) { handleError(e); }
@@ -2306,27 +2311,27 @@ function renderPrices() {
       class: "btn small danger",
       type: "button",
       onClick: async () => {
-        if (!confirm(`删除价格规则「${orig.model}」？`)) return;
+        if (!confirm(txt("删除价格规则「{0}」？", orig.model))) return;
         try {
           await api("price/delete", { method: "POST", body: { model: orig.model } });
-          toast("已删除");
+          toast(txt("已删除"));
           await loadState();
           render();
         } catch (e) { handleError(e); }
       }
-    }, "删除");
+    }, txt("删除"));
 
     const revertBtn = (!isAuto && state.price_sync && state.price_sync.enabled && !orig.model.includes("*"))
       ? h("button", {
           class: "btn small",
           type: "button",
-          title: "删除手动价格并从官方价格表重新同步",
+          title: txt("删除手动价格并从官方价格表重新同步"),
           onClick: async () => {
-            if (!confirm(`「${orig.model}」改回自动同步的官方价格？`)) return;
+            if (!confirm(txt("「{0}」改回自动同步的官方价格？", orig.model))) return;
             revertBtn.disabled = true;
             try {
               await api("price/auto", { method: "POST", body: { model: orig.model } });
-              toast("已改回官方价格");
+              toast(txt("已改回官方价格"));
               await loadState();
               render();
             } catch (e) {
@@ -2334,7 +2339,7 @@ function renderPrices() {
               handleError(e);
             }
           }
-        }, "改回自动")
+        }, txt("改回自动"))
       : null;
 
     tr.replaceChildren(
@@ -2356,24 +2361,24 @@ function renderPrices() {
         h("table", { class: "price-table" },
           h("thead", null,
             h("tr", null,
-              h("th", null, "模型 / 通配规则"),
-              h("th", { class: "num" }, `输入 (${sym}/1M)`),
-              h("th", { class: "num" }, `缓存输入 (${sym}/1M)`),
-              h("th", { class: "num" }, `输出 (${sym}/1M)`),
-              h("th", { class: "num" }, `每次请求 (${sym})`),
-              h("th", null, "备注"),
+              h("th", null, txt("模型 / 通配规则")),
+              h("th", { class: "num" }, txt("输入 ({0}/1M)", sym)),
+              h("th", { class: "num" }, txt("缓存输入 ({0}/1M)", sym)),
+              h("th", { class: "num" }, txt("输出 ({0}/1M)", sym)),
+              h("th", { class: "num" }, txt("每次请求 ({0})", sym)),
+              h("th", null, txt("备注")),
               h("th", null, "")
             )
           ),
           h("tbody", null, priceRows)
         )
       )
-    : h("div", { class: "empty" }, "还没有配置模型价格。在上方添加模型单价后，系统会按用量自动折算等价 API 消费金额。");
+    : h("div", { class: "empty" }, txt("还没有配置模型价格。在上方添加模型单价后，系统会按用量自动折算等价 API 消费金额。"));
 
   const card = h("section", { class: "card" },
     h("div", { class: "card-head" },
-      h("h2", null, "模型价格"),
-      h("span", { class: "card-sub" }, `单位：${sym} / 1M Token（或每次成功请求） · 支持通配符如 gpt-5*`),
+      h("h2", null, txt("模型价格")),
+      h("span", { class: "card-sub" }, txt("单位：{0} / 1M Token（或每次成功请求） · 支持通配符如 gpt-5*", sym)),
       h("span", { class: "spacer" }),
       recomputeBtn
     ),
@@ -2382,7 +2387,7 @@ function renderPrices() {
     addBar,
     tableOrEmpty,
     h("p", { class: "hint", style: { marginBottom: "0" } },
-      "直接点击表格中的单元格即可编辑，回车或点「保存」生效。图片等按次计费模型可填写「每次请求」价格。"
+      txt("直接点击表格中的单元格即可编辑，回车或点「保存」生效。图片等按次计费模型可填写「每次请求」价格。")
     )
   );
 
@@ -2405,9 +2410,9 @@ function renderLogs() {
       try { await loadLogs(); renderLogs(); } catch (err) { handleError(err); }
     }
   },
-    h("option", { value: "" }, "全部用户"),
+    h("option", { value: "" }, txt("全部用户")),
     state.users.map((u) => h("option", { value: String(u.id), selected: String(u.id) === view.logUser }, u.name)),
-    h("option", { value: "0", selected: view.logUser === "0" }, "原生 Key / 其他")
+    h("option", { value: "0", selected: view.logUser === "0" }, txt("原生 Key / 其他"))
   );
 
   const failedCheck = h("label", { class: "check" },
@@ -2419,7 +2424,7 @@ function renderLogs() {
         try { await loadLogs(); renderLogs(); } catch (err) { handleError(err); }
       }
     }),
-    "只看失败"
+    txt("只看失败")
   );
 
   let content;
@@ -2431,13 +2436,13 @@ function renderLogs() {
       const keyText = keyInfo?.name || keyInfo?.hint || (l.key_id ? `#${l.key_id}` : "—");
       const statusCell = h("td", { class: "nowrap" },
         l.failed
-          ? h("span", { class: "status bad" }, String(l.status || "失败"))
+          ? h("span", { class: "status bad" }, String(l.status || txt("请求失败")))
           : h("span", { class: "status" }, String(l.status || 200)),
-        l.stream ? h("span", { class: "faint", style: { marginLeft: "5px", fontSize: "12px" } }, "流式") : null
+        l.stream ? h("span", { class: "faint", style: { marginLeft: "5px", fontSize: "12px" } }, txt("流式")) : null
       );
 
       tbody.appendChild(h("tr", { class: hasErr ? "has-err" : "" },
-        h("td", { class: "nowrap" }, new Date(l.ts * 1000).toLocaleString("zh-CN", { hour12: false })),
+        h("td", { class: "nowrap" }, new Date(l.ts * 1000).toLocaleString(locale, { hour12: false })),
         h("td", { class: "nowrap" }, userLabel(l.user_id)),
         h("td", { class: "mono nowrap" }, keyText),
         h("td", { class: "mono" }, l.model || "—"),
@@ -2445,8 +2450,8 @@ function renderLogs() {
         h("td", { class: "num" }, fmtInt.format(l.input_tokens || 0)),
         h("td", { class: "num" }, fmtInt.format(l.output_tokens || 0)),
         h("td", { class: "num nowrap", style: { fontWeight: "500" } }, fmtMoney(l.cost || 0)),
-        h("td", { class: "num nowrap" }, `${((l.latency_ms || 0) / 1000).toFixed(1)}s`),
-        h("td", { class: "num nowrap" }, l.ttft_ms ? `${(l.ttft_ms / 1000).toFixed(1)}s` : "—")
+        h("td", { class: "num nowrap" }, `${((l.latency_ms || 0) / 1000).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}s`),
+        h("td", { class: "num nowrap" }, l.ttft_ms ? `${(l.ttft_ms / 1000).toLocaleString(locale, { minimumFractionDigits: 1, maximumFractionDigits: 1 })}s` : "—")
       ));
 
       if (hasErr) {
@@ -2462,16 +2467,16 @@ function renderLogs() {
       h("table", null,
         h("thead", null,
           h("tr", null,
-            h("th", null, "时间"),
-            h("th", null, "用户"),
-            h("th", null, "Key"),
-            h("th", null, "模型"),
-            h("th", null, "状态"),
-            h("th", { class: "num" }, "输入"),
-            h("th", { class: "num" }, "输出"),
-            h("th", { class: "num" }, "金额"),
-            h("th", { class: "num" }, "耗时"),
-            h("th", { class: "num" }, "首字")
+            h("th", null, txt("时间")),
+            h("th", null, txt("用户名称")),
+            h("th", null, txt("Key")),
+            h("th", null, txt("模型")),
+            h("th", null, txt("状态")),
+            h("th", { class: "num" }, txt("输入")),
+            h("th", { class: "num" }, txt("输出")),
+            h("th", { class: "num" }, txt("金额")),
+            h("th", { class: "num" }, txt("耗时")),
+            h("th", { class: "num" }, txt("首字"))
           )
         ),
         tbody
@@ -2479,21 +2484,21 @@ function renderLogs() {
     );
   } else {
     content = h("div", { class: "empty" },
-      "没有记录。被插件拒绝（无权限 / 超额）的请求不会到达上游，也不会出现在这里。"
+      txt("没有记录。被插件拒绝（无权限 / 超额）的请求不会到达上游，也不会出现在这里。")
     );
   }
 
   main.replaceChildren(
     h("section", { class: "card" },
       h("div", { class: "card-head" },
-        h("h2", null, "请求记录"),
+        h("h2", null, txt("请求记录")),
         h("span", { class: "spacer" }),
         userSelect,
         failedCheck
       ),
       content,
       h("p", { class: "hint", style: { marginBottom: "0" } },
-        `最多显示最近 300 条；明细保留 ${state.config.log_retention || 30} 天，按小时汇总的数据永久保留。`
+        txt("最多显示最近 300 条；明细保留 {0} 天，按小时汇总的数据永久保留。", state.config.log_retention || 30)
       )
     )
   );
@@ -2503,15 +2508,15 @@ function renderLogs() {
 function renderLogin(message) {
   const host = document.documentElement.dataset.host;
   const hostHint = host === "cpamc"
-    ? "在管理中心登录时勾选「记住密码」，以后打开这里就不用再输。"
+    ? txt("在管理中心登录时勾选「记住密码」，以后打开这里就不用再输。")
     : host === "frame"
-      ? "在 Oh My CPA 中打开时会自动使用它保存的管理密钥；出现这个页面说明那个密钥没有被 CPA 接受。"
+      ? txt("在 Oh My CPA 中打开时会自动使用它保存的管理密钥；出现这个页面说明那个密钥没有被 CPA 接受。")
       : "";
 
   const keyIn = h("input", {
     class: "input",
     type: "password",
-    placeholder: "管理密钥",
+    placeholder: txt("管理密钥"),
     autocomplete: "current-password",
     required: true,
     style: { flex: "1" }
@@ -2530,13 +2535,19 @@ function renderLogin(message) {
         scheduleLive();
       } catch (err) { handleError(err); }
     }
-  }, keyIn, h("button", { class: "btn primary", type: "submit" }, "进入"));
+  }, keyIn, h("button", { class: "btn primary", type: "submit" }, txt("进入")));
 
   $("#app").replaceChildren(
     h("div", { class: "login card" },
-      h("h2", { style: { fontSize: "17px", margin: "0 0 8px" } }, "用户分发"),
+      h("div", { class: "card-head" },
+        h("h2", { style: { fontSize: "17px" } }, txt("用户分发")),
+        h("span", { class: "spacer" }), languagePicker(() => {
+          renderLogin();
+          $('#app input[type="password"]').value = keyIn.value;
+        })
+      ),
       h("p", { class: "muted", style: { marginTop: "0", fontSize: "13.5px" } },
-        `输入 CPA 的管理密钥（remote-management.secret-key）。${hostHint}`
+        txt("输入 CPA 的管理密钥（remote-management.secret-key）。{0}", hostHint)
       ),
       message ? h("div", { class: "notice" }, message) : null,
       form
@@ -2566,6 +2577,7 @@ async function start() {
   renderLogin(attempts.length > 1 || parentDoc() ? lastAuthError?.message : "");
 }
 
+$("#app .empty").textContent = txt("加载中…");
 syncTheme();
 start();
 })();

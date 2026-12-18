@@ -18,10 +18,23 @@ import (
 )
 
 //go:embed web/admin.html
-var adminHTML []byte
+var adminPage string
 
 //go:embed web/me.html
-var meHTML []byte
+var mePage string
+
+//go:embed web/i18n.js
+var translationsJS string
+
+// Keep both pages self-contained when CPA embeds them in the management panel.
+func inlineTranslations(page string) []byte {
+	return []byte(strings.Replace(page, `<script src="i18n.js"></script>`, `<script>`+translationsJS+`</script>`, 1))
+}
+
+var (
+	adminHTML = inlineTranslations(adminPage)
+	meHTML    = inlineTranslations(mePage)
+)
 
 const (
 	mgmtBase     = "/v0/management/" + PluginID + "/"
@@ -56,7 +69,7 @@ var managementRoutes = []route{
 func (a *App) managementRegistration() managementRegistrationResponse {
 	resp := managementRegistrationResponse{
 		Resources: []resourceRoute{
-			{Path: "/ui", Menu: "用户分发", Description: "管理用户、可用模型、额度与用量"},
+			{Path: "/ui", Menu: "用户 · Users", Description: "管理用户、可用模型、额度与用量"},
 			{Path: "/me", Description: "用户自助查询页"},
 			{Path: "/me/data", Description: "用户自助查询数据"},
 		},
